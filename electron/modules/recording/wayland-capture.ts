@@ -21,6 +21,13 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import log from '../../lib/logger';
+import {
+  getHyprlandSocketPath,
+  hyprlandRequest,
+  parseHyprlandMonitorRect,
+  pollHyprlandPointer,
+  type HyprlandPointerPoller,
+} from '../../lib/hyprland-ipc';
 
 export interface ShareScreen {
   x: number;
@@ -43,7 +50,7 @@ export interface ShareRecorded {
 }
 
 export type CaptureHelperMessage =
-  | { type: 'ready'; screen: ShareScreen }
+  | { type: 'ready'; screen: ShareScreen; output?: string; pointerFromApp?: boolean }
   | ({ type: 'video' } & ShareVideo)
   | { type: 'move'; x: number; y: number }
   | { type: 'recording' }
@@ -59,6 +66,10 @@ const HELPER_NAME = 'screenforge-wayland-capture';
 const PIXEL_FORMATS = new Set(['bgr0', 'rgb0', 'bgra', 'rgba']);
 // The dialog waits on the user; past this the helper is taken to be stuck.
 const PICK_TIMEOUT_MS = 5 * 60_000;
+// Hyprland, whose portal can't report the pointer: how often the app asks Hyprland where it is.
+// While recording, as often as moves are kept; before, only to know where it starts.
+const POINTER_POLL_MS = 1000 / 120;
+const POINTER_IDLE_POLL_MS = 100;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -97,6 +108,10 @@ export function parseCaptureHelperLine(line: string): CaptureHelperMessage | nul
         ? {
             type: 'ready',
             screen: { x: screen.x, y: screen.y, width: screen.width, height: screen.height },
+            ...(typeof message.output === 'string' && message.output
+              ? { output: message.output }
+              : {}),
+            ...(message.pointer === 'app' ? { pointerFromApp: true } : {}),
           }
         : null;
     }
@@ -198,6 +213,33 @@ let moveListener: ((x: number, y: number) => void) | null = null;
 // The helper reports the pointer only when it moves: the last report is where it is now.
 let lastPointer: { x: number; y: number } | null = null;
 const endedListeners = new Set<() => void>();
+let pointerPoller: HyprlandPointerPoller | null = null;
+
+function reportPointer(x: number, y: number): void {
+  lastPointer = { x, y };
+  moveListener?.(x, y);
+}
+
+function stopPointerPoller(): void {
+  pointerPoller?.stop();
+  pointerPoller = null;
+}
+
+/** Where the picked monitor sits on the desktop, asked of Hyprland by the portal's name for it. */
+async function findHyprlandScreen(
+  socketPath: string,
+  output: string | undefined,
+): Promise<ShareScreen | null> {
+  if (!output) {
+    return null;
+  }
+  try {
+    return parseHyprlandMonitorRect(await hyprlandRequest(socketPath, 'j/monitors'), output);
+  } catch (error) {
+    log.warn('[recording:wayland-share] Hyprland did not list its monitors', error);
+    return null;
+  }
+}
 
 /** Where pointer moves go while a share is open. */
 export function setWaylandShareMoveListener(
@@ -275,9 +317,14 @@ export function pickWaylandScreen(): Promise<ScreenPick> {
   shareEnded = false;
   recorded = null;
   lastPointer = null;
-  const child = spawn(binary, [], { stdio: 'pipe' });
+  // On Hyprland the app can follow the pointer itself when the portal can't report it.
+  const hyprlandSocket = getHyprlandSocketPath();
+  const child = spawn(binary, hyprlandSocket ? ['--app-tracks-pointer'] : [], { stdio: 'pipe' });
   helper = child;
   let screen: ShareScreen | null = null;
+  // Set when the app follows the pointer: the picked monitor's place on the desktop.
+  let pointerScreen: Promise<ShareScreen | null> | null = null;
+  let videoSeen = false;
 
   picking = new Promise<ScreenPick>((resolve, reject) => {
     let settled = false;
@@ -307,28 +354,69 @@ export function pickWaylandScreen(): Promise<ScreenPick> {
       }
       switch (message.type) {
         case 'move':
-          lastPointer = { x: message.x, y: message.y };
-          moveListener?.(message.x, message.y);
+          reportPointer(message.x, message.y);
           return;
         case 'ready':
           screen = message.screen;
-          return;
-        case 'video':
-          if (screen && !share) {
-            share = {
-              screen,
-              video: { width: message.width, height: message.height, format: message.format },
-            };
-            log.info('[recording:wayland-share] screen picked', share);
-            settle('picked');
+          if (message.pointerFromApp) {
+            pointerScreen = hyprlandSocket
+              ? findHyprlandScreen(hyprlandSocket, message.output)
+              : Promise.resolve(null);
           }
           return;
+        case 'video': {
+          if (!screen || share || videoSeen) {
+            return;
+          }
+          videoSeen = true;
+          const video = { width: message.width, height: message.height, format: message.format };
+          if (!pointerScreen || !hyprlandSocket) {
+            share = { screen, video };
+            log.info('[recording:wayland-share] screen picked', share);
+            settle('picked');
+            return;
+          }
+          const socketPath = hyprlandSocket;
+          void pointerScreen.then((placed) => {
+            if (helper !== child || settled) {
+              return;
+            }
+            if (!placed) {
+              // The pointer is hidden and can't be placed: share through Chromium, which shows it.
+              log.warn('[recording:wayland-share] cannot place the pointer on the picked screen');
+              endWaylandShare();
+              settle('unavailable');
+              return;
+            }
+            // The pointer and the screen in Hyprland's desktop coordinates.
+            share = { screen: placed, video };
+            pointerPoller = pollHyprlandPointer({
+              socketPath,
+              screen: placed,
+              intervalMs: POINTER_IDLE_POLL_MS,
+              onMove: (x, y) => {
+                if (helper === child) {
+                  reportPointer(x, y);
+                }
+              },
+              onError: (error) =>
+                log.warn(
+                  '[recording:wayland-share] Hyprland did not say where the pointer is',
+                  error,
+                ),
+            });
+            log.info('[recording:wayland-share] screen picked, pointer from Hyprland', share);
+            settle('picked');
+          });
+          return;
+        }
         case 'recorded':
           recorded = { ok: message.ok, frames: message.frames, late: message.late };
           log.info('[recording:wayland-share] recording finished', recorded);
           break;
         case 'ended':
           shareEnded = true;
+          stopPointerPoller();
           log.info('[recording:wayland-share] the share ended');
           for (const listener of endedListeners) {
             listener();
@@ -373,6 +461,7 @@ export function pickWaylandScreen(): Promise<ScreenPick> {
       // Only this helper's own state: a newer pick may already have replaced it.
       if (helper === child) {
         helper = null;
+        stopPointerPoller();
         rejectWaiters(new Error('The screen share has ended.'));
         // Picked, then gone without saying the share ended: tell the app, so a recording stops.
         if (settled && share && !shareEnded) {
@@ -406,6 +495,7 @@ export async function startWaylandShareRecording(
   }
   const { fps, args } = buildShareRecordArgs(share.video, outPath);
   recorded = null;
+  pointerPoller?.setIntervalMs(POINTER_POLL_MS);
   const started = waitFor('recording');
   send(['record', String(fps), ffmpegPath, ...args]);
   await started;
@@ -469,6 +559,7 @@ export async function getWaylandShareStill(): Promise<{
 export function endWaylandShare(): void {
   const child = helper;
   helper = null;
+  stopPointerPoller();
   rejectWaiters(new Error('The screen share has ended.'));
   if (!child) {
     return;

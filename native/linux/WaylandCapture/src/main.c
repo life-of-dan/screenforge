@@ -9,8 +9,13 @@
  * the pointer, plus the pointer's position. The app draws its own cursor from
  * those positions, so the recording shows it once.
  *
+ * Some portals (Hyprland's, for one) can hide the pointer but not send it as
+ * metadata. Started with --app-tracks-pointer, the helper then records with
+ * the pointer hidden and leaves the pointer to the app, which can ask the
+ * compositor itself; "ready" says so with "pointer":"app".
+ *
  * Events, one JSON object per line on stdout:
- *   {"type":"ready","screen":{"x":0,"y":0,"width":2560,"height":1440}}
+ *   {"type":"ready","screen":{"x":0,"y":0,"width":2560,"height":1440},"output":"DP-1"}
  *   {"type":"video","width":2560,"height":1440,"format":"bgr0"}
  *   {"type":"move","x":812.5,"y":440}
  *   {"type":"recording"}
@@ -19,7 +24,9 @@
  *   {"type":"ended"}
  *   {"type":"error","code":"cancelled|unsupported|failed","message":"..."}
  * x/y and the screen are in the desktop's logical coordinates; "video" is the
- * picture's pixel size and FFmpeg pixel format.
+ * picture's pixel size and FFmpeg pixel format. "output" is the portal's name
+ * for the picked screen (its mapping_id), when it gives one; "pointer":"app"
+ * appears only when the app must track the pointer, and no "move" follows.
  *
  * Commands, one per line on stdin, fields separated by tabs:
  *   record <fps> <ffmpeg> <arg>...   pipe raw frames into FFmpeg at <fps>
@@ -61,6 +68,7 @@ extern char **environ;
 #define REQUEST_IFACE "org.freedesktop.portal.Request"
 
 #define SOURCE_TYPE_MONITOR 1u
+#define CURSOR_MODE_HIDDEN 1u
 #define CURSOR_MODE_METADATA 4u
 #define MAX_FFMPEG_ARGS 128
 
@@ -108,7 +116,13 @@ static void emit_simple(const char *type) {
 struct screen {
   uint32_t node_id;
   int x, y, width, height; /* logical desktop coordinates */
+  char *output;            /* the portal's mapping_id for it, or NULL */
 };
+
+/* --app-tracks-pointer: the app can follow the pointer when the portal can't send it. */
+static bool app_can_track_pointer;
+/* The portal hides the pointer and sends no positions: the app follows it. */
+static bool pointer_from_app;
 
 struct request_wait {
   GMainLoop *loop;
@@ -199,9 +213,15 @@ static int open_portal_session(struct screen *screen, GDBusConnection **bus_out)
   }
   *bus_out = bus;
 
-  if (!(available_cursor_modes(bus) & CURSOR_MODE_METADATA)) {
-    emit_error("unsupported", "The screen-share portal cannot keep the pointer apart.");
-    return -1;
+  guint32 cursor_modes = available_cursor_modes(bus);
+  guint32 cursor_mode = CURSOR_MODE_METADATA;
+  if (!(cursor_modes & CURSOR_MODE_METADATA)) {
+    if (!app_can_track_pointer || !(cursor_modes & CURSOR_MODE_HIDDEN)) {
+      emit_error("unsupported", "The screen-share portal cannot keep the pointer apart.");
+      return -1;
+    }
+    cursor_mode = CURSOR_MODE_HIDDEN;
+    pointer_from_app = true;
   }
 
   /* CreateSession */
@@ -227,13 +247,13 @@ static int open_portal_session(struct screen *screen, GDBusConnection **bus_out)
   g_variant_unref(results);
   results = NULL;
 
-  /* SelectSources: one screen, the pointer as metadata. */
+  /* SelectSources: one screen, the pointer as metadata (or hidden, for the app to follow). */
   token = new_token();
   g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
   g_variant_builder_add(&options, "{sv}", "handle_token", g_variant_new_string(token));
   g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(SOURCE_TYPE_MONITOR));
   g_variant_builder_add(&options, "{sv}", "multiple", g_variant_new_boolean(FALSE));
-  g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(CURSOR_MODE_METADATA));
+  g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(cursor_mode));
   response = portal_request(bus, "SelectSources",
                             g_variant_new("(oa{sv})", session_handle, &options), token, NULL,
                             &error);
@@ -278,6 +298,7 @@ static int open_portal_session(struct screen *screen, GDBusConnection **bus_out)
       }
       found = g_variant_lookup(props, "size", "(ii)", &screen->width, &screen->height) &&
               screen->width > 0 && screen->height > 0;
+      if (!g_variant_lookup(props, "mapping_id", "s", &screen->output)) screen->output = NULL;
       g_variant_unref(props);
     }
     g_variant_unref(streams);
@@ -690,15 +711,18 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
   uint8_t pod_buffer[1024];
   struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(pod_buffer, sizeof(pod_buffer));
   const struct spa_pod *params[2];
-  params[0] = spa_pod_builder_add_object(
-      &builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type,
-      SPA_POD_Id(SPA_META_Cursor), SPA_PARAM_META_size,
-      SPA_POD_CHOICE_RANGE_Int(CURSOR_META_SIZE(64, 64), CURSOR_META_SIZE(1, 1),
-                               CURSOR_META_SIZE(512, 512)));
-  params[1] = spa_pod_builder_add_object(
+  uint32_t count = 0;
+  params[count++] = spa_pod_builder_add_object(
       &builder, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_dataType,
       SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)));
-  pw_stream_update_params(stream, params, 2);
+  if (!pointer_from_app) {
+    params[count++] = spa_pod_builder_add_object(
+        &builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type,
+        SPA_POD_Id(SPA_META_Cursor), SPA_PARAM_META_size,
+        SPA_POD_CHOICE_RANGE_Int(CURSOR_META_SIZE(64, 64), CURSOR_META_SIZE(1, 1),
+                                 CURSOR_META_SIZE(512, 512)));
+  }
+  pw_stream_update_params(stream, params, count);
 }
 
 /* FFmpeg stopped taking frames: finish (reported as not ok) and end, so the app stops too. */
@@ -795,12 +819,27 @@ int main(int argc, char **argv) {
   pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
   pthread_cond_init(&record_cond, &cond_attr);
 
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--app-tracks-pointer") == 0) {
+      app_can_track_pointer = true;
+    } else {
+      fprintf(stderr, "screenforge-wayland-capture: unknown option %s\n", argv[i]);
+      return 2;
+    }
+  }
+
   GDBusConnection *bus = NULL;
   int pipewire_fd = open_portal_session(&shared_screen, &bus);
   if (pipewire_fd < 0) return 1;
 
-  printf("{\"type\":\"ready\",\"screen\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}}\n",
+  printf("{\"type\":\"ready\",\"screen\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
          shared_screen.x, shared_screen.y, shared_screen.width, shared_screen.height);
+  if (shared_screen.output) {
+    fputs(",\"output\":", stdout);
+    print_json_string(shared_screen.output);
+  }
+  if (pointer_from_app) fputs(",\"pointer\":\"app\"", stdout);
+  fputs("}\n", stdout);
   fflush(stdout);
 
   pw_init(&argc, &argv);
@@ -856,6 +895,7 @@ int main(int argc, char **argv) {
   pw_context_destroy(context);
   pw_main_loop_destroy(main_loop);
   g_object_unref(bus);
+  g_free(shared_screen.output);
   free(latest_frame);
   pw_deinit();
   return 0;

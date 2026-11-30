@@ -44,6 +44,14 @@ vi.mock('node:fs', () => {
   return { default: fs, ...fs };
 });
 
+// Not on Hyprland, unless a test says so.
+vi.mock('../../lib/hyprland-ipc', () => ({
+  getHyprlandSocketPath: () => null,
+  hyprlandRequest: vi.fn(),
+  parseHyprlandMonitorRect: vi.fn(),
+  pollHyprlandPointer: vi.fn(),
+}));
+
 vi.mock('../../lib/logger', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
