@@ -92,8 +92,8 @@ out/
 .packaging-cache/
 
 # makepkg, when run in packaging/arch instead of through bun run make:arch
-packaging/arch/src/
-packaging/arch/pkg/
+packaging/arch*/src/
+packaging/arch*/pkg/
 *.pkg.tar*
 
 .mcp.json

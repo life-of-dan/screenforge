@@ -249,12 +249,23 @@ pub fn under_way(context: &Context, _call: &Call) -> Result<Value> {
         .and_then(|toolbar| toolbar.is_visible().ok())
         == Some(false);
     if hidden {
-        crate::system::notify(
-            context,
-            "Recording started. Press F9 or click the tray icon to stop.",
-        );
+        let sees_keys = lock(&context.state.stage.active)
+            .as_ref()
+            .is_some_and(|active| active.recording.sees_keys());
+        let has_tray = lock(&context.state.tray).is_some();
+        let how = how_to_stop(sees_keys, has_tray);
+        crate::system::notify(context, &format!("Recording started. {how}"));
     }
     Ok(Value::Null)
+}
+
+fn how_to_stop(sees_keys: bool, has_tray: bool) -> &'static str {
+    match (sees_keys, has_tray) {
+        (true, true) => "Press F9 or click the tray icon to stop.",
+        (true, false) => "Press F9 to stop.",
+        (false, true) => "Click the tray icon to stop.",
+        (false, false) => "Run \"screenforge stop\" to stop.",
+    }
 }
 
 pub fn processing(context: &Context, _call: &Call) -> Result<Value> {

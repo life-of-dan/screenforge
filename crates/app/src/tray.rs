@@ -79,7 +79,7 @@ impl ksni::Tray for AppTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items = Vec::new();
         if self.recording.is_some() {
-            items.push(self.item("Stop Recording (F9)", Action::Stop));
+            items.push(self.item("Stop Recording", Action::Stop));
             items.push(MenuItem::Separator);
         }
         items.push(self.item("New Recording", Action::Record));

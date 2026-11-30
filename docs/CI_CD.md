@@ -14,6 +14,7 @@ File: `.github/workflows/ci.yml`
 - Runs:
   - `bun run lint`
   - `bun run test:unit`
+  - `cargo fmt --all --check`, `bun run lint:rust` and `cargo test --workspace`
 - Pull-request only changeset gate:
   - Releasable app-code changes must include a `.changeset/*.md` file.
   - Docs/chore-only PRs are exempt.

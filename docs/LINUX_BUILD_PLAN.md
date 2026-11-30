@@ -1,5 +1,7 @@
 # Linux Build Plan
 
+> The Electron app's plan. On Linux the Rust app replaces it; see [`../refactor.md`](../refactor.md).
+
 > **Status:** Phases 1–7 are implemented (session detection, X11 60fps +
 > uiohook staging, Wayland portal capture via getDisplayMedia/MediaRecorder,
 > FFmpeg bundling script, Forge deb/rpm/zip packaging, behavior guards, and

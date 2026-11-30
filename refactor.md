@@ -1,12 +1,12 @@
 # Refactor progress
 
-Screenforge is moving from Electron to Rust, with its picture work on the GPU, and is being made at
-home on Arch Linux with Hyprland. This file records where that stands, what was decided and why, and
-what is left. Branch: `rust-core`. Last updated 2026-11-30.
+Screenforge has moved from Electron to Rust, with its picture work on the GPU, and is at home on Arch
+Linux with Hyprland. This file records where that stands, what was decided and why, and what is left.
+Branch: `rust-core`. Last updated 2026-12-01.
 
-**Two apps.** The Rust one (`bun run start:app`) opens, plays, edits, captions, saves and exports
-projects. The Electron one (`bun run start`) still does all of that and is the only one that
-records. They share their pages, their projects and their settings.
+**Two apps.** The Rust one (`bun run start:app`) does everything on Linux with Hyprland. The Electron
+one (`bun run start`) is still here for macOS, Windows and other Linux desktops. They share their
+pages, their projects and their settings.
 
 ## Goals
 
@@ -14,24 +14,25 @@ records. They share their pages, their projects and their settings.
 |---|---|
 | bun instead of pnpm and npm | **Done** |
 | Remove telemetry | **Done** |
-| Built-in MCP server for Claude | **Working**: read, edit, undo, look at frames, export. Not live inside a running app |
-| GPU processing | **Mostly done**: rendering, decoding, encoding, captions. The editor's preview is still drawn by the webview |
-| Rust instead of Electron | **Part done**: the editor. Not recording, nor what is listed under "Not in the Rust app" |
-| Hyprland: pointer, screen and window selection | **Part done**: the queries and tracker. No capture, not in the app |
-| Thread use | **Part done**: placement and pools; used by exports |
+| Rust instead of Electron | **Done** on Linux with Hyprland. Electron's code is still there; see "Next" |
+| GPU processing | **Done** but for the preview: capture, color conversion, encoding, decoding, rendering, captions, preview copies |
+| Built-in MCP server for Claude | **Done**: reads, edits live in the open editor, undoes, captions, looks at frames, exports |
+| Hyprland: pointer, screen and window selection | **Done**: layer-shell toolbar and pickers, pointer at 120 Hz, clicks and keys, global shortcuts |
+| Thread use | **Done**: placement by role, pools, and a pipeline for exports |
 | Documentation | Kept current with each step |
 
 ## What works now
 
 | Crate | What it does | Tests |
 |---|---|---|
-| `core` | Project model that keeps unknown fields, edits that apply whole or not at all, library with backups and stale-edit checks, settings, presets, thread placement | 32 |
-| `media` | FFmpeg, as processes: probing, reading, writing | 3 |
-| `hypr` | Monitors, windows in stacking order, pointer tracker. Reads Hyprland's IPC only | 12 |
-| `render` | Draws frames and exports video. No window, no display connection | 28 + 6 real exports |
+| `core` | Project model that keeps unknown fields, edits that apply whole or not at all, library with backups and stale-edit checks, settings, presets, thread placement, the live edit socket | 37 |
+| `media` | FFmpeg, as processes: probing, reading, writing, recording, joining, GIF, WebM, preview copies | 5 |
+| `hypr` | Monitors, windows in stacking order, pointer tracker, keyboard layout. Reads Hyprland's IPC only | 15 |
+| `capture` | Records screens, windows, areas, sound, camera, clicks and keys; stills; global shortcuts | 31 |
+| `render` | Draws frames and exports video. No window, no display connection | 70 + 8 real exports |
 | `captions` | Speech to words on the GPU, in a process of its own | 17 |
-| `app` | The Tauri app: the pages in a webview, and all they ask for | 23 + 19 checks of the running app |
-| `mcp` | `screenforge-mcp`: ten tools over stdio, on the official SDK | 10 |
+| `app` | The Tauri app: the pages in a webview, and all they ask for | 37 + 71 checks of the running app |
+| `mcp` | `screenforge-mcp`: eleven tools over stdio, on the official SDK | 11 |
 
 ### The app
 
@@ -39,16 +40,18 @@ The pages are the Electron app's, unchanged. What they call, `window.screenforge
 same `bridge.ts` modules; only the IPC under them differs. A test reads `electron/channels.ts` and
 fails when a channel the pages call is neither answered nor listed as missing.
 
-**In it:** library, settings, presets, preview, timeline, undo, import, music, captions, export,
-screenshots of the preview, what's new, the log. One instance, native dialogs and notices.
+**In it:** everything the Electron app does on Linux: recording and all on the way to it, the library,
+settings, presets, preview, timeline, undo, import, joining recordings, music, captions, export,
+screenshots, the first start's window, what's new, the log, the tray. One instance, native dialogs and
+notices.
 
-**Not in the Rust app**, each refused by name: recording and everything on the way to it (toolbar,
-pickers, teleprompter, scene overlay, camera preview, screen shortcuts, tray), joining a second
-recording, GIF and WebM exports, copying a picture to the clipboard, sharing and the Director
-account, onboarding, installing FFmpeg, updating itself (the package manager does).
+**Not in it**, each refused by name: sharing and the Director account, which are behind a flag that is
+off in builds; installing FFmpeg and updating itself, which the package manager does.
 
-**Checked** with `bun run test:app`: the real program in WebKitGTK on a virtual display that cannot
-reach the session, clicked and read through WebKit's inspector. It fails on any error in a page.
+**Checked** with `bun run test:app`: the real program in WebKitGTK on virtual displays that cannot
+reach the session, clicked and read through WebKit's inspector. It fails on any error in a page. Three
+runs: the editor, captions, exports and Claude on X11; the first start on a Hyprland of its own; and
+recording there, with a virtual pointer, a window that plays a test pattern and a pretend camera.
 
 **On the real session** (Hyprland 0.57.2, NVIDIA 620.70, Wayland, default settings, 2026-11-30), with
 made-up projects:
@@ -59,7 +62,7 @@ made-up projects:
 | Ready after being launched | 0.58 s |
 | Editor, idle or exporting | 62 frames a second, worst gap 17 ms. The monitor runs at 144 Hz; WebKit draws at 60 |
 | Preview of 1080p60 | 60 frames a second, in time, nothing dropped |
-| Preview of 4K60 | 30 frames a second, in time: the upload to WebGL is the limit. "Preview" below removes it |
+| Preview of 4K60 | 30 frames a second, in time: the upload to WebGL is the limit. Copies, below, remove it |
 | Captions, 22 s of speech | 10.6 s with the model's download and the first run's shaders, then 0.5 s |
 | Export | 22 s of 1080p60 in 5.5 s; 15 s of 4K60 in 13.5 s |
 | Memory, 4K project open | 166 MB, and 950 MB in the page's process |
@@ -76,6 +79,56 @@ now tested for:
 - Now and then it stops the first video after a cold start with everything buffered, about one time in
   six in the virtual display and never seen on the session. Pausing and playing again sets it going,
   which `crates/app/bridge/player.ts` does.
+
+### Recording
+
+`zwlr_screencopy` for monitors and `hyprland_toplevel_export_v1` for windows, so a window is recorded
+as it is whatever is over it. The compositor copies into images that Vulkan allocated and exported as
+dmabufs; a compute shader turns them to NV12 at the size of the video, and FFmpeg encodes that with
+NVENC or VAAPI at a constant 60 frames a second. Where images cannot be shared it goes through shared
+memory. The file can be played as far as it got if the computer stops.
+
+| | |
+|---|---|
+| Pointer | Hyprland's IPC, at 120 Hz. The picture has none, so that the editor can draw it |
+| Clicks, scrolls, keys | libinput, read only, with Hyprland's keyboard layout. Keys that are text are never named |
+| Sound | What the computer plays and the microphone, through PulseAudio's tools, which PipeWire answers |
+| Camera | FFmpeg, in a file of its own as long as the recording |
+| Selection | Layer surfaces over every monitor: point at a window, draw an area, or click a monitor |
+| Toolbar | A layer surface that clicks go through where it is empty. It leaves a monitor that is recorded |
+| Stopping | F9, the tray, the toolbar, `screenforge stop`, or a key bound in Hyprland |
+
+**No `wl_seat` is bound**, which a test holds: that is what crashed the session (below).
+
+**In the sandbox** (a Hyprland in a window of KWin's): 240 of 240 frames of a moving test pattern, each
+the right one; pauses exact; sound within 25 ms of the picture; stills equal to `grim`'s, in 10 bits
+too; a window that closes ends its recording and keeps what there was. Recording a whole monitor
+stutters there, as it does for `wf-recorder`, because the nested compositor does.
+
+**On the real session** (2026-11-30; numbers only, no picture was looked at, files deleted): stills as
+`grim`'s at 56 and 57 dB on two monitors and 120 dB on the third; a 4K 10-bit monitor at scale 1.25 and
+a 1080p one recorded with no picture late; 20 s of a third with 1,202 pictures, none late, with sound,
+83 keys down and 84 up. Hyprland had no errors and kept running.
+
+**Not tried there:** clicks and scrolls (nobody clicked), the toolbar, pickers and tray with a hand on
+the mouse, a window's recording, and other GPUs. The pointer was hidden when its absence from the
+picture was to be checked.
+
+Found out about Hyprland 0.57.2:
+
+- A frame of a window that has closed is answered with nothing, and destroying it is a protocol error
+  that ends the connection. Such frames are leaked and the connection opened again.
+- Turned monitors are sent upright, so there is nothing to turn.
+- A window on a hidden workspace gets no frame callbacks, so nothing in it moves.
+- `hyprctl dispatch` takes Lua, and so do its configuration files.
+
+### Preview copies
+
+A webview takes 9.5 ms to bring a 1080p frame to WebGL, and 4K plays at 30 frames a second. Recordings
+above 1920 by 1200 get a copy at 1080p, made on the GPU at about 2.5 times real time (30 s of 4K60 in
+12 s), with a frame to begin at every quarter of a second so that scrubbing is quick. The preview moves
+to it when nothing plays. Copies are in `previews/`, 4 GB at most. Exports and frames taken from the
+preview use the recording.
 
 ### Captions
 
@@ -102,10 +155,19 @@ words were marked by hand, starts are off by 72 ms and ends by 51 ms on average.
 
 ### The renderer
 
-It draws solid, gradient and wallpaper backgrounds, padding, corners, shadow, crop and aspect ratio,
-standard zooms (following the cursor or fixed), motion clips, the default cursor with its smoothing,
-tilt, motion trail and shape changes, click ripples, blur and solid masks, captions, sharpening,
-cuts, gaps and speed, and the recording's sound.
+It draws everything the editor makes: backgrounds, padding, corners, shadow, crop and aspect ratio;
+standard and cinematic zooms; motion clips; every cursor style with its smoothing, tilt, trail and
+shape changes; highlight, spotlight, magnifier and glitter; every click effect; masks; the camera with
+its side layouts; the keyboard overlay; captions and text; window bars; music, click sounds, and the
+recording's sound with cuts, gaps and speed. It writes MP4, MOV, WebM and GIF. What it does not know,
+such as a zoom from a newer version, is refused by name.
+
+Shapes and letters are drawn once on the CPU (resvg, cosmic-text) and placed by the GPU, with smaller
+versions for when they are shown small. All the rest is drawn by the GPU for each frame.
+
+It differs from the editor's own drawing in these ways, each on purpose: Pixi stretches the pixels
+around a cinematic zoom's content, which smears its shadow, and its depth depends on the size of the
+texture it happened to get; the renderer does neither.
 
 **Compared with the Electron app.** The same fixtures were exported by both and compared in RGB. Size
 and frame count were equal in every case.
@@ -125,7 +187,7 @@ captions were not compared: Electron's test harness ignores them. Captions were 
 the editor's preview: same font, size, place and colors.
 
 Motion's poses are tested against the editor's own code through `test/fixtures/render/moves.json`,
-which both sides check.
+which both sides check. The other effects were compared by eye with the editor's code, not measured.
 
 **Speed** on an i7-14700K and RTX 4090, 30 s at 60 fps, with zooms, cursor and wallpaper:
 
@@ -135,24 +197,27 @@ which both sides check.
 | 4K | 1080p | 218 | 19.8 s in 8.3 s |
 | 4K | 4K | 69 (1.2x) | 25.3 s in 26.3 s |
 
-The encoder chip looks like the limit: the GPU and CPU are mostly idle. Not compared with the
-Electron app on the GPU, which needs the real display.
-
-**Not drawn yet**, so a project that needs one is refused with its name: text, camera, keyboard
-overlay, music, cinematic zoom, window bar, blurred and custom backgrounds, other cursor styles and
-effects, click effects other than ripple, click sounds.
+The encoder chip looks like the limit: the GPU and CPU are mostly idle. With cursor effects, camera,
+keys, text and a blurred background at once: 163 to 173 frames a second at 1080p and 61 at 4K. Not
+compared with the Electron app on the GPU, which needs the real display.
 
 ### The MCP server
 
-`list_projects`, `get_project`, `get_activity`, `get_transcript`, `edit_project`, `undo_edit`,
-`render_frame`, `export_project`, `get_export`, `cancel_export`.
+`list_projects`, `get_project`, `get_activity`, `get_transcript`, `caption_project`, `edit_project`,
+`undo_edit`, `render_frame`, `export_project`, `get_export`, `cancel_export`.
+
+- It asks the running app over a socket in the data folder that only the user can open. A project that
+  is open is saved, edited in the editor as one step that Ctrl+Z takes back, and saved again. Before,
+  the app's next save overwrote an edit from outside.
+- An edit is refused when the person changes something at the same moment.
+- Other projects are edited on disk, and the app's list is brought up to date.
 
 - An edit names the revision it read; if the project was saved since, it is refused.
 - Every edit keeps the version before it (the last 20), for `undo_edit`.
 - Exports only make new files, one at a time, and are cancelled when the server closes.
 - What was typed is never recorded, so it cannot be read. Titles and transcripts are declared to
   Claude as content, not instructions.
-- It works on saved files. A project open in the app must be saved and closed first.
+- A caption model is downloaded only when Claude is told that it may be.
 
 ## Decisions
 
@@ -181,16 +246,25 @@ corrects it and says when it can go. Worth reporting to Pixi.
 **Codecs run in FFmpeg processes**, with NVENC, VAAPI or x264, whichever really encodes a test clip.
 Arch ships FFmpeg 9 and the bundled one is 7.1; linking would tie a build to one of them.
 
-**The renderer is ported, not shared**, so that preview, export and Claude's frames become one
-implementation that needs no window. An export that needs what is not ported fails and says so.
+**The renderer is ported, not shared**, so that exports and Claude's frames are one implementation that
+needs no window. An export that needs what is not ported fails and says so.
+
+**The preview stays the webview's.** Drawing it with `render` would need a surface under a transparent
+webview, and a player in Rust: seeking, sound, and scrubbing without the delay of starting FFmpeg.
+Preview copies remove what was slow about it, for little.
 
 **Untagged video is BT.709 at every size**, as the editor shows it.
 
 **The pointer comes from Hyprland's IPC**, asked at a steady rate, as the Electron app does. A cursor
 session would push moves instead, but it is what the crash below came through.
 
-**Screens will be captured with `zwlr_screencopy`.** It made 300 of 300 copies in the sandbox at the
-display's full rate. Not built yet.
+**Screens are captured with `zwlr_screencopy`**, which needs no seat. The cursor sessions of its
+successor, `ext_image_copy_capture`, are what the crash came through.
+
+**The toolbar and pickers are layer surfaces.** A window would be tiled, take focus, and be recorded.
+
+**Clicks and keys come from `/dev/input`.** Wayland tells no program about another's input, by design.
+It needs the group `input`, which the README says what that means; without it there are only moves.
 
 **One edit path.** The app and Claude both go through `apply_edits`.
 
@@ -216,25 +290,19 @@ core in the middle of a recording. `Role::Realtime` keeps capture and the pointe
 per core; `Role::Background` keeps backups and thumbnails on efficiency cores; `Role::Pipeline` may
 run anywhere. Bulk work uses a pool that leaves one core's worth of threads free.
 
-An export has three: decode, draw, encode. Each may be four frames ahead of the next.
+An export has three: decode, draw, encode, and a fourth when there is a camera. Each may be four frames
+ahead of the next. A recording has one each for copying, encoding, every sound, the pointer, the input
+devices and the camera; what takes long to start is started before the first picture.
 
 ## Next
 
-1. **Recording on Hyprland**: `zwlr_screencopy` to the GPU to NVENC, the pointer tracker, and clicks,
-   scrolls and keys from evdev, which the Electron app could not see on Wayland at all.
-2. **The rest of the effects**, in the order the refusals name them above, then GIF and WebM.
-3. **Preview** drawn by `render` under the webview.
-4. **Live MCP**: edits appear in the open editor, and Claude can caption a project.
-5. **What is left of the app**: joining recordings, clipboard pictures, onboarding, sharing.
-6. **Electron removed**, once the above match it, and its package replaced by the Rust app's. macOS
-   and Windows still run on it, and no Rust has been tried there.
-
-### Needs the real session
-
-To be asked for each time, with work saved first:
-
-- Recording a screen and a window, and the pointer's accuracy across three monitors.
-- Reading clicks and keys from `/dev/input`.
+1. **Try the toolbar, pickers, tray and shortcuts on the real session**, by hand. They passed on a
+   Hyprland in a sandbox, where no shell and no plugins run.
+2. **Remove Electron**, if it is to go. With it go macOS, Windows, X11 and other Wayland desktops, the
+   installers and updates for them, and sharing, which is upstream's service. Nothing in Rust has been
+   tried there, and recording there would be new work.
+3. **Compare the newer effects with Electron's exports** in numbers, as the first ones were.
+4. **Preview drawn by `render`**, should copies not be enough.
 
 ## Log
 
@@ -252,11 +320,18 @@ To be asked for each time, with work saved first:
 - `render`: motion clips, which every new recording has one of, and captions.
 - The app on the real session, and the two faults of WebKitGTK that showed there.
 
+**2026-11-30 and 12-01**
+- `capture`, and recording in the app: toolbar, pickers, notes, camera, tray, shortcuts.
+- Capture and keys tried on the real session.
+- `render`: the rest of the effects, window bars, cinematic zoom, music, click sounds, WebM, GIF.
+- Live edits, and captions for Claude.
+- Preview copies, the first start's window, and a pacman package of the Rust app.
+
 ## Found on the way
 
 Imported videos with sound could not be captioned, because only recordings with a microphone file
 were offered it. Now they can, in both apps.
 
-`splitMediaSegmentsAtTime` in `src/lib/helpers/segments.ts` ignores a segment's speed: splitting a
-2x segment repeats part of it. `core::timeline::split_segments` does it right; the TypeScript one is
-unchanged.
+Splitting a sped-up clip repeated part of it, and dropped its cursor setting. Text was placed in the
+recording's time in the editor's preview, so it moved after a cut. Privacy masks drifted off what they
+hid during a cinematic zoom, in the preview and in Electron's exports. All fixed in both apps.

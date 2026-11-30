@@ -2,7 +2,7 @@
 
 Last updated: 2026-03-13
 
-This document is the working baseline for implementing features safely and consistently in this repo.
+This document is the working baseline for implementing features safely and consistently in this repo. It covers the Electron app and the editor; the Rust app is described in [`../CLAUDE.md`](../CLAUDE.md) and [`../refactor.md`](../refactor.md).
 
 ## 1) What this project is
 

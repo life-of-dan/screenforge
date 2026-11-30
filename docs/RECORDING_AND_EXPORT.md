@@ -1,5 +1,8 @@
 # Recording & Export — How It Works
 
+> This describes the Electron app. The Rust app records through `crates/capture` and exports through
+> `crates/render`; see [`../refactor.md`](../refactor.md).
+
 A plain-language explanation of what happens when you record your screen and export a video in Screenforge.
 
 ---

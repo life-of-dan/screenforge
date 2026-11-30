@@ -21,7 +21,9 @@ bun run build:mcp          # The MCP server: target/release/screenforge-mcp
 bun run build:export       # Command line export: target/release/screenforge-export
 bun run start:app          # The Rust app in dev mode (Vite + cargo run)
 bun run build:app          # The Rust app: target/release/screenforge and screenforge-captions
-bun run test:app           # Drives the Rust app on a virtual display (needs bwrap, Xvfb, ImageMagick)
+bun run test:app           # Drives the Rust app on virtual displays (needs bwrap, Xvfb, ImageMagick; to
+                           # record too: Hyprland, kwin_wayland, grim, ffplay)
+bun run make:arch          # A pacman package of the Rust app (--electron: of the Electron one)
 bun run build:captions     # The caption engine (needs CMake, libclang, Vulkan headers, glslc)
 ```
 
@@ -31,13 +33,14 @@ add analytics, error reporting, identifiers or remote flags.
 
 ## Safety: never try compositor code on the live session
 
-Code that speaks Wayland protocols (capture, toplevel export, layer-shell, virtual input) runs only
+Code that speaks Wayland protocols (capture, toplevel export, layer-shell, virtual input) is tried
 under `scripts/hypr-sandbox.sh`, a throwaway Hyprland that cannot reach the session. On 2026-11-30 a
 probe crashed the live one and took every open app with it: it asked for `ext_image_copy_capture`
 pointer cursor sessions with a pointer from a **plugin's** `wl_seat`. A session can have several
 seats (the Cua plugin adds `Cua-Agent` and `Cua-Agent-2`), so use only the seat named `Hyprland`,
-never the last one seen. Passing in the sandbox is not proof: it has no plugins. Ask the user before
-any capture test on the live session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`) is
+never the last one seen. `crates/capture` binds **no** seat at all, which a test holds; keep it so.
+Passing in the sandbox is not proof: it has no plugins. Ask the user before any capture test on the
+live session, and then look at numbers, not at what was captured. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`) is
 fine. The same goes for the app's window: try it under `scripts/app-sandbox.sh` (an X display with
 no way out), and ask before starting it on the live session. There, use made-up projects
 (`SCREENFORGE_DATA_DIR`) and a workspace that is empty and visible, take no focus, and check that it is
@@ -45,10 +48,10 @@ still visible: nothing is drawn on a hidden one, which looks like a hang.
 
 ## Architecture
 
-Screenforge is moving from Electron to Rust. `refactor.md` has the plan, the measurements behind it
-and what is done. There are **two apps** until the Rust one can record: `crates/app` (Tauri) and
-`electron/`. They show the same pages (`src/`) and share projects and settings, so a change to either
-must keep both working.
+Screenforge has moved from Electron to Rust on Linux. `refactor.md` has the plan, the measurements
+behind it and what is left. There are still **two apps**: `crates/app` (Tauri; records on Hyprland)
+and `electron/` (macOS, Windows, other Linux desktops). They show the same pages (`src/`) and share
+projects and settings, so a change to either must keep both working.
 
 ### Rust crates (`crates/`)
 
@@ -57,6 +60,7 @@ must keep both working.
 | `core` | Project model, timeline edits, on-disk library, settings, presets, thread placement. No screen, GPU or window |
 | `media` | FFmpeg, as processes: probing, reading, writing |
 | `hypr` | Hyprland's monitors, windows (by stacking order) and pointer. Reads its IPC socket only |
+| `capture` | Records and takes stills on Hyprland: screens, windows, sound, camera, clicks, keys. Global shortcuts |
 | `render` | Draws and exports on the GPU (wgpu, FFmpeg's hardware codecs). Opens no window or display |
 | `captions` | Speech to words with whisper.cpp on the GPU. Builds without it; `screenforge-captions` needs the `vulkan` feature |
 | `app` | The Tauri app: answers what the pages call, serves them recordings, opens their windows |
@@ -69,15 +73,37 @@ must keep both working.
 - Threads start through `screenforge_core::threads::spawn` with a `Role`, which places them on
   fast or efficiency cores. Bulk work uses `threads::bulk_pool()`.
 - In `mcp`, standard output carries the protocol: never print to it.
-- `render` ports the math in `src/lib/effects/` and must match it. An effect it cannot draw belongs
-  in `scene::not_supported`, so an export refuses it by name instead of leaving it out.
+- `render` ports the math in `src/lib/effects/` and must match it. It draws everything the editor
+  makes; what it does not know belongs in `scene::not_supported`, so an export refuses it by name
+  instead of leaving it out.
+- Pictures with shapes or letters are drawn on the CPU once (`ink`, `text`) and placed by the GPU as
+  `Layer`s. The GPU keeps a layer's texture for as long as its `Arc` is held: do not draw one anew
+  for each frame.
 - `Scene::frame` builds on the frame before it: ask for frames in order.
 - Real export tests skip without a GPU; `SCREENFORGE_REQUIRE_GPU=1` makes that a failure.
 - Times are seconds. Timeline time and recording time differ once there are cuts or speed changes;
   convert with `MediaSegment::source_at`.
 
+In `capture`:
+
+- Frames stay on the GPU: the compositor copies into images that Vulkan allocated and shares, a
+  compute shader makes NV12 of them, and FFmpeg encodes that. `SCREENFORGE_CAPTURE=memory` goes
+  through shared memory instead.
+- Never destroy a frame that failed or was not answered: Hyprland has forgotten it, so that is a
+  protocol error. Leak it and open the connection again.
+- Keys are named only when they are not text. What is typed must never reach a label, a log or a
+  file. Device files are opened read-only.
+- `examples/pointer` moves a virtual pointer, for the sandbox only.
+
 In the app:
 
+- Overlays (toolbar, pickers, notes, camera) are layer surfaces made by `overlay.rs`, over a whole
+  monitor, with an input region where they can be clicked. Their namespace is `screenforge`.
+- Edits from outside come through `live.rs` and are made in the editor (`src/lib/live-edits.ts`) when
+  the project is open there. Writing an open project's file yourself loses to its next save.
+- `src/` sees what only this app has as optional parts of `window.screenforge` (`liveEdits`,
+  `nativeDevices`, `previewCopies`, `renderFrame`, `renderProject`, ...). Check for them; never ask
+  which app it is.
 - `window.screenforge` is `electron/bridge.ts` over `crates/app/bridge/ipc.ts`; `crates/app/bridge/main.ts`
   adds what only this app has. A channel goes in `router.rs`: in `ROUTES` with its handler, or in
   `NOT_YET`, which a test holds against `electron/channels.ts`. Handlers run on threads of their own
@@ -87,7 +113,6 @@ In the app:
 - Never mute a video that plays off-screen: WebKitGTK stops it. Use `silence` from `src/lib/silence.ts`.
 - The pages have a content security policy (`tauri.conf.json`): no `eval`, no inline scripts, nothing
   from other hosts.
-- `src/` may check `window.screenforge.renderProject`, which only this app has, to export natively.
 - Motion exists twice, in `src/lib/animation/` and `crates/render/src/moves.rs`. Both are tested
   against `test/fixtures/render/moves.json`; see `moves.golden.test.ts` for changing it.
 
@@ -195,6 +220,8 @@ For nested rounded elements use `visual-concentric-radius`: inner radius = outer
 | `electron/bridge.ts` | Composes window.screenforge, for both apps |
 | `electron/preload.ts` | contextBridge — exposes window.screenforge |
 | `crates/app/src/router.rs` | The Rust app's channels |
+| `crates/app/src/recording.rs` | Recording in the Rust app, over `crates/capture` |
+| `crates/render/src/scene.rs` | What is in each frame of a video |
 | `electron/lib/ipc-main.ts` | handleChannel, listenChannel helpers |
 | `electron/lib/ipc-renderer.ts` | createInvokeBridge, createSendBridge, createSubscription |
 | `src/components/ProjectPersistenceProvider.tsx` | Save/autosave lifecycle |

@@ -187,6 +187,11 @@ struct Outline {
 }
 
 impl Recording {
+    /// Whether clicks and keys are read, and F9 stops it.
+    pub fn sees_keys(&self) -> bool {
+        self.watcher.is_some()
+    }
+
     /// Starts. It has begun once this returns.
     pub fn start(plan: Plan, hyprland: Option<Hyprland>) -> Result<Self> {
         let ffmpeg = Ffmpeg::find()?;

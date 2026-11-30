@@ -1,7 +1,9 @@
 # Contributing to Screenforge
 
 Thanks for considering a contribution. This repository is the
-Screenforge desktop app (Electron + React).
+Screenforge desktop app: a React editor in a Rust app (Linux) and an Electron
+app (macOS, Windows, other Linux desktops). [`refactor.md`](./refactor.md) says
+how they relate.
 
 ## Getting set up
 
@@ -29,10 +31,12 @@ bun run test:unit    # Vitest unit tests
 bun run test:export  # Export pipeline tests
 bun run test:rust    # Rust tests (needs Rust 1.90+)
 bun run lint:rust    # Clippy
-bun run test:app     # The Rust app on a virtual display (Linux)
+bun run test:app     # The Rust app on virtual displays (Linux)
 ```
 
-All of them should pass. The Rust app's tests need `bwrap`, `Xvfb`, ImageMagick and WebKitGTK 4.1. CI runs `bun run lint` and `bun run test:unit` on every
+All of them should pass. The Rust app's tests need `bwrap`, `Xvfb`, ImageMagick
+and WebKitGTK 4.1, and those that record also Hyprland, `kwin_wayland`, `grim`
+and `ffplay`. CI runs the linters, the unit tests and the Rust tests on every
 PR, plus a secret scan that fails if a commit contains a credential.
 
 Release, signing and upload workflows only run in the upstream

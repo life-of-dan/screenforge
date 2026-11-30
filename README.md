@@ -85,14 +85,14 @@ All builds are also on the [GitHub releases page](https://github.com/screenforge
 - **Undo/redo**, autosave, a project library, and style presets that save cursor, camera, frame and caption styling together
 
 ### Captions
-- Transcription with Whisper (tiny, base, small or medium) on ONNX Runtime, or on the GPU in the Rust app
+- Transcription with Whisper (tiny, base, small or medium): on the GPU in the Rust app, with ONNX Runtime in the Electron one
 - Word-level timing, click-to-edit segments, full styling
 - Export as SRT or burn captions into the video
 
 ### Export
 - MP4, MOV, WebM or GIF at 720p, 1080p or 4K, 20 to 60 fps
 - Fast, balanced or high-quality presets and a configurable audio bitrate
-- Frame-accurate rendering in a hidden Pixi.js window, muxed with FFmpeg
+- Frame-accurate rendering: on the GPU without a window in the Rust app, in a hidden Pixi.js window in the Electron one
 
 ### Also
 - Available in English, German, Spanish, French, Japanese, Korean and Portuguese
@@ -111,16 +111,16 @@ Record ──► Edit ──► Export
   └─ Electron main process captures screen, camera, mic, cursor and keys
 ```
 
-Screenforge is an Electron app. The main process (`electron/`) handles capture, FFmpeg and file I/O; the renderer (`src/`) is the React editor. Effects (zoom, frame, cursor, camera, keyboard) each have a Canvas 2D renderer for live preview and a Pixi.js renderer for export.
+There are two apps around one editor (`src/`, React). The **Rust app** (`crates/`) is for Linux and records on Hyprland; it captures, exports and captions on the GPU. The **Electron app** (`electron/`) is for macOS, Windows and other Linux desktops; its main process handles capture, FFmpeg and file I/O. Effects (zoom, frame, cursor, camera, keyboard) have a Pixi.js renderer for the preview and Electron's exports, and a wgpu one (`crates/render`) for the Rust app's.
 
 For a deeper tour, read [`docs/FOUNDATION.md`](./docs/FOUNDATION.md) and [`docs/RECORDING_AND_EXPORT.md`](./docs/RECORDING_AND_EXPORT.md).
 
 | Layer | Technology |
 |---|---|
-| App framework | Electron 40 + Electron Forge |
+| App framework | Tauri 2 (Rust app), Electron 40 + Electron Forge |
 | UI | React 19, Tailwind CSS v4, Zustand |
-| Rendering | Pixi.js (export), Canvas 2D (live preview) |
-| Video processing | FFmpeg (bundled) |
+| Rendering | wgpu (Rust app's exports), Pixi.js (preview, Electron's exports) |
+| Video processing | FFmpeg: the system's, with its hardware codecs, or Electron's bundled one |
 | Transcription | Whisper on ONNX Runtime; whisper.cpp with Vulkan in the Rust app |
 | Build | Vite, TypeScript |
 | Tests | Vitest |
@@ -153,43 +153,56 @@ macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linu
 | `bun run build:mcp` | Build the MCP server |
 | `bun run build:export` | Build the command line exporter |
 | `bun run build:captions` | Build the caption engine, which is a command line tool too |
-| `bun run make:arch` | Build a pacman package (Arch Linux, x64) |
+| `bun run make:arch` | Build a pacman package of the Rust app (Arch Linux, x64) |
 
 Builds from forks ship with auto-update turned off.
 
 ### The Rust app
 
-Screenforge is being rewritten in Rust ([progress](./refactor.md)). On Linux you can try the editor: it opens, plays, edits, captions and exports the projects you already have. Captions and exports run on the GPU. It does not record yet.
+Screenforge has been rewritten in Rust for Linux ([how, and what is left](./refactor.md)). It does what the Electron app does, records on [Hyprland](https://hypr.land), and leaves the heavy work to the GPU: capture, encoding, rendering and captions.
 
 ```bash
 # On Arch. Rust 1.90+ may also come from rustup.
-sudo pacman -S --needed rust cmake clang webkit2gtk-4.1 vulkan-headers shaderc ffmpeg
+sudo pacman -S --needed rust cmake clang webkit2gtk-4.1 gtk-layer-shell libinput \
+  vulkan-headers shaderc ffmpeg libpulse gst-libav gst-plugins-good
 bun install
 bun run build:app
 target/release/screenforge
 ```
 
-It uses the same projects and settings as the Electron app, so run one of them at a time. To try it on copies, set `SCREENFORGE_DATA_DIR` to a copy of `~/.config/Screenforge`. Effects it cannot draw yet are named when you export ([list](./refactor.md#the-renderer)).
+It uses the same projects and settings as the Electron app, so run one of them at a time. To try it on copies, set `SCREENFORGE_DATA_DIR` to a copy of `~/.config/Screenforge`.
+
+**Clicks and keys.** Hyprland tells no program about them, so they are read from `/dev/input`, which your user must be in the group `input` for: `sudo usermod -aG input $USER`, then log in again. Every program you run can then read your keyboard. Without it, recordings have the pointer's moves only. What you type is never recorded: only shortcuts and keys that are not text are named.
+
+**Shortcuts.** F9 stops a recording. Others are bound in Hyprland, or run as commands (`screenforge record`, `stop`, `pause`, `screenshot`, `open`, `import`, `quit`):
+
+```lua
+hl.bind("ALT + SHIFT + R", hl.dsp.global("screenforge:record"))
+hl.bind("ALT + SHIFT + S", hl.dsp.global("screenforge:stop"))
+hl.bind("ALT + SHIFT + P", hl.dsp.global("screenforge:pause"))
+hl.bind("ALT + SHIFT + A", hl.dsp.global("screenforge:screenshot"))
+```
 
 ### Editing with Claude (MCP)
 
-Screenforge has its own MCP server, so Claude can edit your saved projects: cut, change speed, add zooms, text and masks, and change the frame, cursor, camera, keyboard and caption settings. It can look at frames and export MP4s too, as long as the project uses only what the new renderer draws ([list](./refactor.md#the-renderer)).
+Screenforge has its own MCP server, so Claude can edit your projects: cut, change speed, add zooms, text and masks, caption them, and change the frame, cursor, camera, keyboard and caption settings. It can look at frames and export videos too.
 
 ```bash
-bun run build:mcp        # needs Rust 1.90+
+bun run build:mcp        # needs Rust 1.90+; the pacman package has it as screenforge-mcp
 claude mcp add screenforge -- "$PWD/target/release/screenforge-mcp"
 ```
 
-It works on the project files and sends nothing anywhere. Save or close a project in the app before Claude edits it: the app does not yet pick up outside edits to a project it has open. Each edit keeps the version before it, and Claude can undo.
+Everything stays on this computer, except that captions download their model when you allow it. If a project is open in the Rust app, you see Claude's edits at once, and Ctrl+Z takes them back. Other projects are edited on disk. (The Electron app does not notice: close a project there first.) Each edit keeps the version before it, and Claude can undo too.
 
 ### Arch Linux
 
-`bun run make:arch` builds a pacman package of your checkout, local changes included. It needs `base-devel`, and downloads FFmpeg if you haven't yet.
+`bun run make:arch` builds a pacman package of the Rust app from your checkout, local changes included. It needs `base-devel`.
 
 ```bash
 bun install
 bun run make:arch        # prints the pacman -U command that installs the package
 bun run make:arch -si    # or: also install missing dependencies, then the package
+bun run make:arch --electron    # the Electron app instead
 ```
 
 The package lands in `out/make/pacman/x64/`. Remove the app with `sudo pacman -R screenforge`.
@@ -197,13 +210,14 @@ The package lands in `out/make/pacman/x64/`. Remove the app with `sudo pacman -R
 ## Project layout
 
 ```
-electron/          Main process: capture, FFmpeg, IPC, file I/O
-  modules/         One folder per feature (channel.ts / service.ts / bridge.ts)
-src/               Renderer: React editor, shown by both apps
-crates/            Rust: the new app, renderer, captions, project model, MCP server
+src/               The React editor, shown by both apps
   store/           Zustand store with undo/redo
   lib/effects/     Zoom, frame, cursor, camera, keyboard (Canvas 2D + Pixi.js)
   locales/         Translations
+crates/            Rust: the app, capture, renderer, captions, project model, MCP server
+electron/          The Electron app's main process: capture, FFmpeg, IPC, file I/O
+  modules/         One folder per feature (channel.ts / service.ts / bridge.ts)
+packaging/         Recipes of the pacman packages
 native/            Native capture helpers and the bundled macOS FFmpeg
 docs/              Architecture and build notes
 ```

@@ -3,9 +3,17 @@ Type=Application
 Name=Screenforge
 GenericName=Screen Recorder
 Comment=Screen recorder that zooms and tracks the cursor automatically
-Exec=screenforge %U
+Exec=screenforge
 Icon=screenforge
 StartupNotify=true
 StartupWMClass=screenforge
 Categories=AudioVideo;Video;Recorder;
-MimeType=x-scheme-handler/screenforge-app;
+Actions=record;screenshot;
+
+[Desktop Action record]
+Name=Record
+Exec=screenforge record
+
+[Desktop Action screenshot]
+Name=Take a Screenshot
+Exec=screenforge screenshot
