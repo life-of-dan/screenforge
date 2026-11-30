@@ -1,0 +1,26 @@
+[package]
+name = "screenforge-render"
+description = "Draws and exports Screenforge projects on the GPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+screenforge-core.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+pollster = "0.4"
+resvg = { version = "0.45", default-features = false }
+wgpu = { version = "30", default-features = false, features = ["vulkan", "wgsl", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

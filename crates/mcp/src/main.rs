@@ -5,6 +5,7 @@
 
 mod activity;
 mod describe;
+mod exports;
 mod server;
 
 use rmcp::{ServiceExt, transport::stdio};

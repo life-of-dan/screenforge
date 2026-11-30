@@ -17,6 +17,7 @@ tempfile = "3"
 tracing = "0.1"
 screenforge-core = { path = "crates/core" }
 screenforge-hypr = { path = "crates/hypr" }
+screenforge-render = { path = "crates/render" }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

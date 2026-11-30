@@ -1,0 +1,308 @@
+// Draws one frame: background, shadow and recording, then cursor, masks and sharpening.
+
+struct Look {
+    media: vec4f,         // x, y, width, height on the canvas
+    crop: vec4f,          // u, v, width, height in the recording
+    camera: vec4f,        // scale, offset x, offset y, pixels of the recording per canvas pixel
+    shadow: vec4f,        // sigma, offset, opacity, corner radius
+    canvas: vec4f,        // width, height, 1 when there is video, background kind
+    gradient: vec4f,      // direction x, y, length, number of stops
+    stops: array<vec4f, 4>, // color, position
+    yuv: array<vec4f, 3>, // rows of the conversion to RGB
+    yuv_offset: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> look: Look;
+@group(0) @binding(1) var smooth_sampler: sampler;
+@group(0) @binding(2) var luma: texture_2d<f32>;
+@group(0) @binding(3) var chroma: texture_2d<f32>;
+@group(0) @binding(4) var wallpaper: texture_2d<f32>;
+
+@vertex
+fn full(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let corner = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn rounded(point: vec2f, box: vec4f, radius: f32) -> f32 {
+    let half = box.zw * 0.5;
+    let away = abs(point - box.xy - half) - half + radius;
+    return length(max(away, vec2f(0.0))) + min(max(away.x, away.y), 0.0) - radius;
+}
+
+fn erf(x: vec2f) -> vec2f {
+    let s = sign(x);
+    let a = abs(x);
+    var r = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    r *= r;
+    return s - s / (r * r);
+}
+
+fn shadow_row(x: f32, y: f32, sigma: f32, radius: f32, half: vec2f) -> f32 {
+    let delta = min(half.y - radius - abs(y), 0.0);
+    let curved = half.x - radius + sqrt(max(0.0, radius * radius - delta * delta));
+    let part = 0.5 + 0.5 * erf((x + vec2f(-curved, curved)) * (sqrt(0.5) / sigma));
+    return part.y - part.x;
+}
+
+// A blurred rounded rectangle, without blurring one (after Evan Wallace).
+fn shadow(point: vec2f, box: vec4f, sigma: f32, radius: f32) -> f32 {
+    let half = box.zw * 0.5;
+    let p = point - box.xy - half;
+    let low = p.y - half.y;
+    let high = p.y + half.y;
+    let start = clamp(-3.0 * sigma, low, high);
+    let end = clamp(3.0 * sigma, low, high);
+    let step = (end - start) / 8.0;
+    var y = start + step * 0.5;
+    var value = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let weight = exp(-(y * y) / (2.0 * sigma * sigma)) / (sqrt(6.2831853) * sigma);
+        value += shadow_row(p.x, p.y - y, sigma, radius, half) * weight * step;
+        y += step;
+    }
+    return value;
+}
+
+fn background(point: vec2f) -> vec3f {
+    if look.canvas.w < 0.5 {
+        return look.stops[0].rgb;
+    }
+    if look.canvas.w < 1.5 {
+        let along = dot(point - look.canvas.xy * 0.5, look.gradient.xy) / (2.0 * look.gradient.z) + 0.5;
+        var color = look.stops[0].rgb;
+        for (var i = 1; i < i32(look.gradient.w); i++) {
+            let a = look.stops[i - 1];
+            let b = look.stops[i];
+            color = mix(color, b.rgb, clamp((along - a.w) / max(b.w - a.w, 1e-5), 0.0, 1.0));
+        }
+        return color;
+    }
+    let size = vec2f(textureDimensions(wallpaper));
+    let cover = max(look.canvas.x / size.x, look.canvas.y / size.y);
+    let uv = (point - look.canvas.xy * 0.5) / (size * cover) + 0.5;
+    return textureSampleLevel(wallpaper, smooth_sampler, uv, 0.0).rgb;
+}
+
+fn video_at(uv: vec2f) -> vec3f {
+    let yuv = vec3f(
+        textureSampleLevel(luma, smooth_sampler, uv, 0.0).r,
+        textureSampleLevel(chroma, smooth_sampler, uv, 0.0).rg,
+    ) - look.yuv_offset.xyz;
+    return clamp(
+        vec3f(dot(look.yuv[0].xyz, yuv), dot(look.yuv[1].xyz, yuv), dot(look.yuv[2].xyz, yuv)),
+        vec3f(0.0),
+        vec3f(1.0),
+    );
+}
+
+fn video(content: vec2f) -> vec3f {
+    let inside = (content - look.media.xy) / look.media.zw;
+    // Stay half a texel inside the crop, so cropped-off pixels cannot bleed in.
+    let texel = 0.5 / vec2f(textureDimensions(luma));
+    let low = look.crop.xy + texel;
+    let high = look.crop.xy + look.crop.zw - texel;
+    let uv = look.crop.xy + inside * look.crop.zw;
+    let pixels = look.camera.w / look.camera.x;
+    if pixels <= 1.05 {
+        return video_at(clamp(uv, low, high));
+    }
+    // Shrunk: average over the pixels one canvas pixel covers.
+    let taps = i32(clamp(ceil(pixels), 2.0, 4.0));
+    let spread = pixels / vec2f(textureDimensions(luma));
+    var sum = vec3f(0.0);
+    for (var y = 0; y < taps; y++) {
+        for (var x = 0; x < taps; x++) {
+            let offset = (vec2f(f32(x), f32(y)) + 0.5) / f32(taps) - 0.5;
+            sum += video_at(clamp(uv + offset * spread, low, high));
+        }
+    }
+    return sum / f32(taps * taps);
+}
+
+@fragment
+fn compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    if look.canvas.z < 0.5 {
+        return vec4f(0.0, 0.0, 0.0, 1.0);
+    }
+    var color = background(at.xy);
+    let content = (at.xy - look.camera.yz) / look.camera.x;
+    if look.shadow.z > 0.0 {
+        let box = look.media + vec4f(0.0, look.shadow.y, 0.0, 0.0);
+        color *= 1.0 - look.shadow.z * clamp(shadow(content, box, max(look.shadow.x, 0.01), look.shadow.w), 0.0, 1.0);
+    }
+    let edge = rounded(content, look.media, look.shadow.w) * look.camera.x;
+    let cover = clamp(0.5 - edge, 0.0, 1.0);
+    if cover > 0.0 {
+        color = mix(color, video(content), cover);
+    }
+    return vec4f(color, 1.0);
+}
+
+// ── Cursor and click rings ───────────────────────────────────────────────
+
+struct Mark {
+    @location(0) at: vec2f,
+    @location(1) size: vec2f,      // sprite: size, rotation; ring: radius, width
+    @location(2) look: vec4f,      // alpha, layer (below 0 is a ring), hotspot
+}
+
+struct MarkPixel {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) look: vec4f,
+    @location(2) @interpolate(flat) size: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> mark_canvas: vec4f;
+@group(0) @binding(1) var mark_sampler: sampler;
+@group(0) @binding(2) var cursors: texture_2d_array<f32>;
+
+@vertex
+fn mark(@builtin(vertex_index) index: u32, item: Mark) -> MarkPixel {
+    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+    var out: MarkPixel;
+    var offset: vec2f;
+    if item.look.y < 0.0 {
+        offset = (corner * 2.0 - 1.0) * (item.size.x + item.size.y + 2.0);
+        out.uv = offset;
+    } else {
+        let local = (corner - item.look.zw) * item.size.x;
+        let c = cos(item.size.y);
+        let s = sin(item.size.y);
+        offset = vec2f(local.x * c - local.y * s, local.x * s + local.y * c);
+        out.uv = corner;
+    }
+    let clip = (item.at + offset) / mark_canvas.xy * 2.0 - 1.0;
+    out.position = vec4f(clip.x, -clip.y, 0.0, 1.0);
+    out.look = item.look;
+    out.size = item.size;
+    return out;
+}
+
+@fragment
+fn mark_pixel(in: MarkPixel) -> @location(0) vec4f {
+    if in.look.y < 0.0 {
+        let ring = abs(length(in.uv) - in.size.x) - in.size.y * 0.5;
+        return vec4f(1.0) * clamp(0.5 - ring, 0.0, 1.0) * in.look.x;
+    }
+    return textureSample(cursors, mark_sampler, in.uv, u32(in.look.y)) * in.look.x;
+}
+
+// ── Masks ────────────────────────────────────────────────────────────────
+
+struct CoverUniform {
+    area: vec4f,
+    color: vec4f,       // alpha 1 is a color, 0 a blur
+    canvas: vec4f,      // width, height, sigma
+}
+
+@group(0) @binding(0) var<uniform> cover: CoverUniform;
+@group(0) @binding(1) var cover_sampler: sampler;
+@group(0) @binding(2) var blurred: texture_2d<f32>;
+
+@vertex
+fn cover_corner(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+    let clip = (cover.area.xy + corner * cover.area.zw) / cover.canvas.xy * 2.0 - 1.0;
+    return vec4f(clip.x, -clip.y, 0.0, 1.0);
+}
+
+@fragment
+fn cover_pixel(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    if cover.color.a > 0.5 {
+        return vec4f(cover.color.rgb, 1.0);
+    }
+    return vec4f(textureSampleLevel(blurred, cover_sampler, at.xy / cover.canvas.xy, 0.0).rgb, 1.0);
+}
+
+// ── Passes over the whole picture ────────────────────────────────────────
+
+struct Pass {
+    direction: vec2f,
+    amount: f32,
+    unused: f32,
+}
+
+@group(0) @binding(0) var<uniform> pass_: Pass;
+@group(0) @binding(1) var picture: texture_2d<f32>;
+
+fn pixel(at: vec2i) -> vec3f {
+    let size = vec2i(textureDimensions(picture));
+    return textureLoad(picture, clamp(at, vec2i(0), size - 1), 0).rgb;
+}
+
+@fragment
+fn blur(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let sigma = max(pass_.amount, 0.01);
+    let reach = i32(min(ceil(sigma * 3.0), 60.0));
+    var sum = vec3f(0.0);
+    var weights = 0.0;
+    for (var i = -reach; i <= reach; i++) {
+        let weight = exp(-f32(i * i) / (2.0 * sigma * sigma));
+        sum += pixel(vec2i(at.xy) + vec2i(pass_.direction) * i) * weight;
+        weights += weight;
+    }
+    return vec4f(sum / weights, 1.0);
+}
+
+@fragment
+fn sharpen(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    let p = vec2i(at.xy);
+    let center = pixel(p);
+    let sides = pixel(p + vec2i(0, 1)) + pixel(p - vec2i(0, 1)) + pixel(p + vec2i(1, 0)) + pixel(p - vec2i(1, 0));
+    let corners = pixel(p + vec2i(1, 1)) + pixel(p - vec2i(1, 1)) + pixel(p + vec2i(1, -1)) + pixel(p + vec2i(-1, 1));
+    let around = sides * (2.0 / 12.0) + corners * (1.0 / 12.0);
+    return vec4f(clamp(center + pass_.amount * (center - around), vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// ── RGB to NV12 (BT.709, limited range) ──────────────────────────────────
+
+struct Nv12 {
+    width: u32,
+    height: u32,
+    stride: u32,   // bytes a row, a multiple of 4
+    unused: u32,
+}
+
+@group(0) @binding(0) var<uniform> nv12_size: Nv12;
+@group(0) @binding(1) var nv12_picture: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> nv12: array<u32>;
+
+fn rgb(x: u32, y: u32) -> vec3f {
+    return textureLoad(nv12_picture, vec2u(min(x, nv12_size.width - 1u), min(y, nv12_size.height - 1u)), 0).rgb;
+}
+
+fn byte(value: f32) -> u32 {
+    return u32(clamp(round(value), 0.0, 255.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn to_luma(@builtin(global_invocation_id) id: vec3u) {
+    if id.y >= nv12_size.height || id.x * 4u >= nv12_size.stride {
+        return;
+    }
+    var word = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        let y = 16.0 + 219.0 * dot(rgb(id.x * 4u + i, id.y), vec3f(0.2126, 0.7152, 0.0722));
+        word |= byte(y) << (8u * i);
+    }
+    nv12[id.y * nv12_size.stride / 4u + id.x] = word;
+}
+
+@compute @workgroup_size(8, 8)
+fn to_chroma(@builtin(global_invocation_id) id: vec3u) {
+    if id.y >= nv12_size.height / 2u || id.x * 4u >= nv12_size.stride {
+        return;
+    }
+    var word = 0u;
+    for (var i = 0u; i < 2u; i++) {
+        let x = id.x * 4u + i * 2u;
+        let y = id.y * 2u;
+        let c = (rgb(x, y) + rgb(x + 1u, y) + rgb(x, y + 1u) + rgb(x + 1u, y + 1u)) * 0.25;
+        let u = 128.0 + 224.0 * dot(c, vec3f(-0.114572, -0.385428, 0.5));
+        let v = 128.0 + 224.0 * dot(c, vec3f(0.5, -0.454153, -0.045847));
+        word |= (byte(u) | (byte(v) << 8u)) << (16u * i);
+    }
+    nv12[(nv12_size.height + id.y) * nv12_size.stride / 4u + id.x] = word;
+}
