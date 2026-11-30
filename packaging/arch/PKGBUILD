@@ -1,0 +1,108 @@
+# Builds a pacman package of the checkout this file is in, local changes
+# included. Run it with `pnpm make:arch`, after `pnpm install`.
+#
+# Node.js and pnpm are not in makedepends: they often come from a version
+# manager instead of pacman.
+
+_root="$(dirname "$(dirname "$startdir")")"
+_appdir="$_root/out/Screenforge-linux-x64"
+
+pkgname=screenforge
+# The Linux version the other installers get. pacman versions can't contain
+# hyphens; without them it still sorts 0.11.0-beta.1 before 0.11.0.
+pkgver="$(sed -n 's/.*"linux": *"\([^"]*\)".*/\1/p' "$_root/versions.json" | tr -d '-')"
+pkgrel=1
+pkgdesc='Screen recorder that zooms and tracks the cursor automatically'
+arch=('x86_64')
+url='https://github.com/screenforgeai/screenforge'
+license=('AGPL-3.0-or-later')
+# What the packaged binaries link against (readelf -d), plus libpulse, which
+# Chromium loads at run time, and xdg-utils, which opens links.
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libcups'
+  'libgcc'
+  'libpipewire'
+  'libpulse'
+  'libstdc++'
+  'libx11'
+  'libxcb'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'libxt'
+  'libxtst'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'systemd-libs'
+  'xdg-utils'
+)
+optdepends=(
+  'pipewire: recording on Wayland'
+  'xdg-desktop-portal: recording on Wayland (with the backend for your desktop)'
+  'xorg-xwininfo: recording a window on X11'
+  'xorg-xprop: exact window edges when recording a window on X11'
+  'python: bringing the recorded window to the front on X11'
+  'libnotify: desktop notifications'
+  'libsecret: keeping the Director sign-in encrypted'
+)
+# Electron and FFmpeg are prebuilt: there is nothing to strip or optimize.
+options=('!strip' '!debug' '!lto')
+source=('screenforge.desktop')
+sha256sums=('SKIP')
+
+build() {
+  cd "$_root"
+
+  if [[ ! -x node_modules/.bin/electron-forge ]]; then
+    echo 'Dependencies are missing. Run "pnpm install" first.' >&2
+    return 1
+  fi
+
+  bash scripts/build-linux-app-icon.sh
+  bash scripts/build-native-linux.sh
+  if [[ ! -x native/bin/ffmpeg/linux-x64/ffmpeg || ! -x native/bin/ffmpeg/linux-x64/ffprobe ]]; then
+    bash scripts/download-ffmpeg-linux.sh x86_64
+  fi
+
+  # A failed build must not package what an earlier one left behind.
+  rm -rf "$_appdir"
+  node scripts/make-platform.mjs linux --package-only --arch x64
+}
+
+package() {
+  install -d "$pkgdir/opt" "$pkgdir/usr/bin"
+  cp -r "$_appdir" "$pkgdir/opt/screenforge"
+  # Electron Packager makes its output folder private to the user who built it.
+  chmod -R u=rwX,go=rX "$pkgdir/opt/screenforge"
+  # Chromium's sandbox on kernels without unprivileged user namespaces.
+  chmod 4755 "$pkgdir/opt/screenforge/chrome-sandbox"
+  ln -s /opt/screenforge/Screenforge "$pkgdir/usr/bin/screenforge"
+
+  # Electron registers the screenforge-app:// handler, and names its windows,
+  # after "screenforge.desktop": under another name, sign-in links don't open.
+  install -Dm644 "$srcdir/screenforge.desktop" \
+    "$pkgdir/usr/share/applications/screenforge.desktop"
+  install -Dm644 "$_root/src/assets/app-icon.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/screenforge.png"
+
+  install -d "$pkgdir/usr/share/licenses/$pkgname"
+  ln -s /opt/screenforge/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE.electron"
+  ln -s /opt/screenforge/LICENSES.chromium.html \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSES.chromium.html"
+  ln -s /opt/screenforge/resources/THIRD_PARTY_NOTICES.md \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+}

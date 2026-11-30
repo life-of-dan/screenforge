@@ -16,6 +16,7 @@
     "make:mac": "node scripts/make-platform.mjs mac",
     "make:win": "node scripts/make-platform.mjs win",
     "make:linux": "node scripts/make-platform.mjs linux",
+    "make:arch": "bash scripts/make-arch.sh",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
     "test:unit": "vitest run",

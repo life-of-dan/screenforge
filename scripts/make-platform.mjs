@@ -4,9 +4,12 @@
  * Usage:
  *   node scripts/make-platform.mjs mac   → sets version from versions.json["mac"], runs forge for darwin
  *   node scripts/make-platform.mjs win   → sets version from versions.json["win"], runs forge for win32
+ *   node scripts/make-platform.mjs linux → sets version from versions.json["linux"], runs forge for linux
  *
  * The script temporarily patches package.json's "version" field, runs
  * electron-forge make, then restores the original value — even on failure.
+ * With --package-only it runs electron-forge package instead: the app without
+ * installers, for builds that make their own (packaging/arch/PKGBUILD).
  */
 
 import fs from 'node:fs';
@@ -23,8 +26,9 @@ if (!platform || !['mac', 'win', 'linux'].includes(platform)) {
   process.exit(1);
 }
 
-// Any args after the platform are forwarded to electron-forge make
-const extraArgs = process.argv.slice(3);
+// Any other args after the platform are forwarded to electron-forge
+const extraArgs = process.argv.slice(3).filter((arg) => arg !== '--package-only');
+const forgeCommand = process.argv.includes('--package-only') ? 'package' : 'make';
 
 const versionsPath = path.join(root, 'versions.json');
 const packagePath = path.join(root, 'package.json');
@@ -52,7 +56,7 @@ console.log(`[make-platform] version → ${targetVersion} (${platform})`);
 
 let exitCode = 0;
 try {
-  const result = spawnSync(forgeBin, ['make', '--platform', forgePlatform, ...extraArgs], {
+  const result = spawnSync(forgeBin, [forgeCommand, '--platform', forgePlatform, ...extraArgs], {
     stdio: 'inherit',
     cwd: root,
     env: process.env,

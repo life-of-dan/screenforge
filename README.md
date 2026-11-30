@@ -147,8 +147,21 @@ macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linu
 | `pnpm test:unit` | Unit tests |
 | `pnpm test:export` | Export pipeline tests |
 | `pnpm make` | Build installers for your platform |
+| `pnpm make:arch` | Build a pacman package (Arch Linux, x64) |
 
 Builds from forks ship with telemetry and auto-update turned off.
+
+### Arch Linux
+
+`pnpm make:arch` builds a pacman package of your checkout, local changes included. It needs `base-devel`, and downloads FFmpeg if you haven't yet.
+
+```bash
+pnpm install
+pnpm make:arch        # prints the pacman -U command that installs the package
+pnpm make:arch -si    # or: also install missing dependencies, then the package
+```
+
+The package lands in `out/make/pacman/x64/`. Remove the app with `sudo pacman -R screenforge`.
 
 ## Project layout
 
