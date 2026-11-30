@@ -11,6 +11,7 @@ use screenforge_core::{Library, Presets, Settings, paths};
 use crate::live::Live;
 use crate::log::Log;
 use crate::media::MediaServer;
+use crate::previews::Previews;
 use crate::stage::Stage;
 use crate::tray::AppTray;
 
@@ -30,6 +31,7 @@ pub struct State {
     pub exporting: Mutex<Option<(String, Arc<AtomicBool>)>>,
     pub stage: Stage,
     pub live: Live,
+    pub previews: Previews,
     /// Whether the user was told that clicks and keys cannot be read. Once is enough.
     pub told_blind: AtomicBool,
     pub tray: Mutex<Option<ksni::blocking::Handle<AppTray>>>,
@@ -75,6 +77,7 @@ impl State {
             exporting: Mutex::default(),
             stage: Stage::default(),
             live: Live::default(),
+            previews: Previews::default(),
             told_blind: AtomicBool::new(false),
             tray: Mutex::default(),
             shortcuts: Mutex::default(),

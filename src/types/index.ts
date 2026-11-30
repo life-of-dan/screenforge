@@ -891,6 +891,18 @@ export interface WindowPickerApi {
   cancel: () => void;
 }
 
+export interface PreviewCopiesApi {
+  /** The file to show a recording with: itself, until `onReady` says that there is a copy. */
+  source: (recording: string) => Promise<string>;
+  onReady: (cb: (made: { recording: string; preview: string }) => void) => () => void;
+}
+
+export interface RenderedFrame {
+  png: Uint8Array<ArrayBuffer>;
+  width: number;
+  height: number;
+}
+
 /** What another program asks of the project that is open. */
 export type LiveRequest = { number: number; project: string } & (
   | { do: 'flush' }
@@ -1146,6 +1158,10 @@ export interface ScreenforgeAPI {
   onPauseRequested?: (cb: () => void) => () => void;
   /** Rust app only: edits that another program, such as Claude, makes of the open project. */
   liveEdits?: LiveEditsApi;
+  /** Rust app only: smaller copies of large recordings, to edit with. */
+  previewCopies?: PreviewCopiesApi;
+  /** Rust app only: draws a frame as an export would, as large as it was recorded. */
+  renderFrame?: (project: NativeExportRequest['project'], time: number) => Promise<RenderedFrame>;
   /** Rust app only: draws and writes the video. Reports through onExportProgress. */
   renderProject?: (request: NativeExportRequest) => Promise<ExportResult>;
   openCameraPreview: (deviceId: string | null) => void;

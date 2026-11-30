@@ -8,16 +8,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result, anyhow, bail};
 use screenforge_core::Project;
 use screenforge_media::{Ffmpeg, Quality};
-use screenforge_render::export::{Format, Options, Resolution, check, export};
+use screenforge_render::export::{Format, Options, Resolution, check, export, still};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::call::Call;
-use crate::files;
 use crate::router::Context;
 use crate::state::{claim, lock};
+use crate::{files, screenshot};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +102,16 @@ pub fn render(context: &Context, call: &Call) -> Result<Value> {
         report.took.as_secs_f64()
     ));
     Ok(json!({ "jobId": request.job_id, "outputPath": report.output }))
+}
+
+/// A frame of a project, as large as it was recorded, in a file that the page reads and gives back.
+pub fn frame(context: &Context, call: &Call) -> Result<Value> {
+    let mut project: Project = call.get(0)?;
+    let time: f64 = call.get(1)?;
+    use_font(&mut project, context.state.ui_font.as_deref());
+    let picture = still(&project, time, Resolution::Own)?;
+    let file = screenshot::held(context, &picture.png()?)?;
+    Ok(json!({ "file": file, "width": picture.width, "height": picture.height }))
 }
 
 /// Names the font the pages mean by `system-ui`, which only the desktop's settings say.

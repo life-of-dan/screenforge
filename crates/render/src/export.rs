@@ -27,14 +27,18 @@ pub enum Resolution {
     P720,
     P1080,
     P2160,
+    /// The recording's own.
+    Own,
 }
 
 impl Resolution {
-    fn sides(self) -> (u32, u32) {
+    /// None is as it was recorded.
+    fn sides(self) -> Option<(u32, u32)> {
         match self {
-            Self::P720 => (1280, 720),
-            Self::P1080 => (1920, 1080),
-            Self::P2160 => (3840, 2160),
+            Self::P720 => Some((1280, 720)),
+            Self::P1080 => Some((1920, 1080)),
+            Self::P2160 => Some((3840, 2160)),
+            Self::Own => None,
         }
     }
 }

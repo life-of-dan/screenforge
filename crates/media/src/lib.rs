@@ -385,6 +385,55 @@ impl Ffmpeg {
         self.finish(command, output)
     }
 
+    /// Writes a smaller copy of a recording, for a player that cannot keep up with it. It has a
+    /// picture to begin at every quarter of a second, so that any moment is found fast.
+    pub fn write_preview(&self, file: &Path, size: (u32, u32), output: &Path) -> Result<()> {
+        let encoder = self.encoder()?;
+        let on_gpu = encoder == "h264_nvenc"
+            && self
+                .write_smaller(file, size, output, encoder, true)
+                .is_ok();
+        if on_gpu {
+            return Ok(());
+        }
+        // The decoder has no such format, or there is no such GPU.
+        self.write_smaller(file, size, output, encoder, false)
+    }
+
+    fn write_smaller(
+        &self,
+        file: &Path,
+        (width, height): (u32, u32),
+        output: &Path,
+        encoder: &str,
+        on_gpu: bool,
+    ) -> Result<()> {
+        let mut command = self.command();
+        command.args(device_arguments(encoder));
+        let filter = if on_gpu {
+            command.args(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]);
+            format!("scale_cuda={width}:{height}:format=nv12")
+        } else {
+            command.args(["-hwaccel", "auto"]);
+            let upload = if encoder == "h264_vaapi" {
+                ",hwupload"
+            } else {
+                ""
+            };
+            format!("scale={width}:{height}:flags=bilinear,format=nv12{upload}")
+        };
+        command.arg("-i").arg(file);
+        command.args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", &filter]);
+        // Every picture stays at its time.
+        command.args(["-fps_mode", "passthrough", "-c:v", encoder]);
+        command.args(encoder_arguments(encoder, Quality::Fast));
+        command.args(["-g", "15", "-bf", "0", "-c:a", "aac", "-b:a", "192k"]);
+        command
+            .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
+            .arg(output);
+        self.finish(command, output)
+    }
+
     /// Runs a command that writes a file, and leaves none when it fails.
     fn finish(&self, mut command: Command, output: &Path) -> Result<()> {
         let done = command

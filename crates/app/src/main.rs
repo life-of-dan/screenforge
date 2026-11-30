@@ -14,6 +14,7 @@ mod notes;
 mod onboarding;
 mod overlay;
 mod pickers;
+mod previews;
 mod projects;
 mod recording;
 mod router;
@@ -103,6 +104,7 @@ fn main() {
                 actions::offer_shortcuts(&handle, &held);
                 recording::forget_old(&held);
                 screenshot::forget_old(held.library.data_dir());
+                previews::tidy(held.library.data_dir());
             })?;
             let words: Vec<_> = std::env::args().collect();
             if let Some(action) = actions::of_words(words.iter().skip(1).map(String::as_str)) {

@@ -64,12 +64,18 @@ fn take(context: &Context, request: &Request) -> Result<()> {
     hand_over(context, &request.kind, &still, &source)
 }
 
-/// Opens a still in the editor.
-fn hand_over(context: &Context, kind: &str, still: &Still, source: &Source) -> Result<()> {
+/// A picture in a file of its own, for a page to read.
+pub fn held(context: &Context, png: &[u8]) -> Result<std::path::PathBuf> {
     let folder = context.state.library.data_dir().join("captures");
     std::fs::create_dir_all(&folder)?;
     let file = folder.join(format!("still-{}.png", unique()?));
-    std::fs::write(&file, still.png()?)?;
+    std::fs::write(&file, png)?;
+    Ok(file)
+}
+
+/// Opens a still in the editor.
+fn hand_over(context: &Context, kind: &str, still: &Still, source: &Source) -> Result<()> {
+    let file = held(context, &still.png()?)?;
     toolbar::close(context);
     let is_window = matches!(source.target, Target::Window(_));
     context.app.emit_to(

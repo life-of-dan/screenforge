@@ -64,6 +64,18 @@ function prepare(): void {
     mediaSegments: [{ ...project.mediaSegments[0], audioEnabled: false }],
   };
   fs.writeFileSync(path.join(data, 'projects', 'silent.json'), JSON.stringify(silent));
+  // Too large to play at full rate in a webview.
+  const large = path.join(path.dirname(recording), 'large.mp4');
+  run('ffmpeg', [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x20c040:s=3840x2160:r=60:d=4'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', large],
+  ]);
+  const whole = { ...project.mediaSegments[0], timelineEnd: 4, sourceEnd: 4 };
+  const of4K = {
+    ...{ ...project, id: 'large', name: 'Large project', mediaSegments: [whole] },
+    result: { ...project.result, filePath: large, duration: 4 },
+  };
+  fs.writeFileSync(path.join(data, 'projects', 'large.json'), JSON.stringify(of4K));
   fs.writeFileSync(
     path.join(data, 'settings.json'),
     '{"language":"en","lastSeenVersion":"99.0.0"}',
@@ -249,6 +261,28 @@ async function tryIt(page: Page): Promise<void> {
   );
   await page.until("document.querySelector('video').paused");
   await clickText(page, 'Demo project');
+
+  // ── Large recordings ─────────────────────────────────────────────────────
+  await clickText(page, 'Large project');
+  await page.until("document.querySelector('video')?.videoWidth >= 1920");
+  await page.now("document.querySelector('video').currentTime = 2; 0");
+  await page.until("document.querySelector('video')?.videoWidth === 1920", 30);
+  check('a large recording gets a smaller copy to edit with', true);
+  await page.until("Math.abs(document.querySelector('video').currentTime - 2) < 0.05");
+  check('which goes on from where it was', true);
+  const frame = await page.run<number[]>(
+    `window.screenforge.getProjects().then((all) => all.find((one) => one.id === 'large'))
+       .then((project) => window.screenforge.renderFrame(project, 1))
+       .then((frame) => [frame.width, frame.height, frame.png.length])`,
+  );
+  check('a frame of it is as large as it was recorded', frame[0] === 3840, frame);
+  check('its file is not kept', fs.readdirSync(path.join(data, 'captures')).length === 0);
+  await clickText(page, 'Silent project');
+  await clickText(page, 'Large project');
+  await page.until("document.querySelector('video')?.videoWidth === 1920");
+  check('the copy is used again', fs.readdirSync(path.join(data, 'previews')).length === 1);
+  await clickText(page, 'Demo project');
+  await page.until("document.querySelector('video')?.videoWidth === 1280");
 
   // ── Claude ───────────────────────────────────────────────────────────────
   const claude = new Claude();

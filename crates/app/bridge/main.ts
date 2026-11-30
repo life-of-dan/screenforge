@@ -10,6 +10,8 @@ import type {
   NativeDevices,
   NativeExportRequest,
   PickableWindow,
+  PreviewCopiesApi,
+  RenderedFrame,
   SavedProject,
   ScreenforgeAPI,
   ScreenshotCaptureData,
@@ -91,15 +93,36 @@ const pickDisplay = (purpose: DisplayPickerPurpose): Promise<number | null | und
 const onStill = createSubscription<Omit<ScreenshotCaptureData, 'png'> & { file: string }>(
   'screenshot:captured',
 );
+const readStill = async (file: string): Promise<Uint8Array<ArrayBuffer>> => {
+  const reply = await fetch(createScreenforgeFileUrl(file));
+  const png = new Uint8Array(await reply.arrayBuffer());
+  void call('screenshot:read', [file]);
+  return png;
+};
+
 const onScreenshotCaptured: ScreenforgeAPI['onScreenshotCaptured'] = (cb) =>
   onStill(({ file, ...capture }) => {
     void (async () => {
-      const reply = await fetch(createScreenforgeFileUrl(file));
-      const png = new Uint8Array(await reply.arrayBuffer());
-      void call('screenshot:read', [file]);
+      const png = await readStill(file);
       cb({ ...capture, windowTitle: capture.windowTitle ?? undefined, png });
     })().catch((error: unknown) => console.error('[screenshot:captured]', error));
   });
+
+const renderFrame = async (
+  project: NativeExportRequest['project'],
+  time: number,
+): Promise<RenderedFrame> => {
+  const made = await call<{ file: string; width: number; height: number }>('preview:frame', [
+    project,
+    time,
+  ]);
+  return { png: await readStill(made.file), width: made.width, height: made.height };
+};
+
+const previewCopies: PreviewCopiesApi = {
+  source: (recording) => call<string>('preview:source', [recording]),
+  onReady: createSubscription<{ recording: string; preview: string }>('preview:ready'),
+};
 
 const projectNow = async (made: Promise<StoredProjectLike>) => normalizeSavedProject(await made);
 
@@ -136,6 +159,8 @@ window.screenforge = {
     normalizeSavedProject(await screenforgeBridge.saveProject(normalizeSavedProject(project))),
   nativeDevices,
   liveEdits,
+  previewCopies,
+  renderFrame,
   pickDisplay,
   pickWindow: () => call<string | null>('window-picker:open', []),
   windowPicker,

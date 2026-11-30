@@ -210,11 +210,12 @@ pub fn geometry(frame: &FrameLayout, width: f64, height: f64) -> Geometry {
     }
 }
 
-/// The size of the exported video: the canvas, fit into the resolution's box either way round.
+/// The size of the exported video: the canvas, fit into the resolution's box either way round. It
+/// keeps its own size without one.
 pub fn export_size(
     frame: &FrameLayout,
     source: (u32, u32),
-    (long, short): (u32, u32),
+    sides: Option<(u32, u32)>,
 ) -> (u32, u32) {
     let (width, height) = geometry(
         frame,
@@ -222,8 +223,10 @@ pub fn export_size(
         f64::from(source.1.max(1)),
     )
     .canvas;
-    let scale = (f64::from(long) / width.max(height).max(1.0))
-        .min(f64::from(short) / width.min(height).max(1.0));
+    let scale = sides.map_or(1.0, |(long, short)| {
+        (f64::from(long) / width.max(height).max(1.0))
+            .min(f64::from(short) / width.min(height).max(1.0))
+    });
     (
         round_even(width * scale) as u32,
         round_even(height * scale) as u32,
@@ -299,7 +302,7 @@ mod tests {
 
     #[test]
     fn exports_fit_the_resolution_either_way_round() {
-        let box_1080 = (1920, 1080);
+        let box_1080 = Some((1920, 1080));
         let wide = frame(json!({}));
         assert_eq!(export_size(&wide, (3840, 2160), box_1080), (1920, 1080));
         let tall = frame(json!({ "aspectRatioId": "9:16" }));

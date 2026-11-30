@@ -1,4 +1,6 @@
 import { createScreenforgeFileUrl } from 'src/lib/screenforge-url';
+import { createNativeExportProject } from 'src/lib/project-snapshot';
+import { usePreviewSource } from 'src/hooks/usePreviewSource';
 import { IconInfo, IconPlus, IconVideo, IconCamera } from 'src/lib/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useHotkeys } from 'react-hotkeys-hook';
@@ -139,9 +141,19 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
     setIsFlashing(true);
     setTimeout(() => setIsFlashing(false), 180);
 
-    const { width, height } = canvas;
-    // toBlob snapshots the canvas now and encodes without blocking the UI.
-    const pngPromise = canvasToPng(canvas);
+    let { width, height } = canvas;
+    const pngPromise = (async () => {
+      const state = useStore.getState();
+      const project = createNativeExportProject(state, state.captions.captionsEnabled);
+      if (!window.screenforge.renderFrame || !project) {
+        // toBlob snapshots the canvas now and encodes without blocking the UI.
+        return canvasToPng(canvas);
+      }
+      // The preview may be of a smaller copy, so the Rust app draws the recording itself.
+      const frame = await window.screenforge.renderFrame(project, state.currentTime);
+      ({ width, height } = frame);
+      return frame.png;
+    })();
 
     const thumb = document.createElement('canvas');
     const ratio = canvas.width / Math.max(canvas.height, 1);
@@ -206,6 +218,7 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
         return g.canvasWidth / Math.max(g.canvasHeight, 1);
       })();
   const containerRef = useRef<HTMLDivElement>(null);
+  const previewSource = usePreviewSource(recordingResult?.filePath, videoRef);
 
   usePixiRenderer(canvasRef, videoRef, recordingResult);
 
@@ -228,6 +241,10 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
     let repairing = false;
     const handleError = () => {
       const err = video.error;
+      if (video.currentSrc !== createScreenforgeFileUrl(recordingResult.filePath)) {
+        // A copy, which usePreviewSource does without.
+        return;
+      }
       window.screenforge.writeDiagnosticLog('canvas-preview.video-error', {
         filePath: recordingResult.filePath,
         currentSrc: video.currentSrc,
@@ -316,7 +333,7 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
             // screenforge:// is cross-origin to the app page; CORS mode keeps
             // the frames untainted so the WebGL preview can upload them.
             crossOrigin="anonymous"
-            src={createScreenforgeFileUrl(recordingResult.filePath)}
+            src={previewSource}
             preload="auto"
             style={{
               position: 'absolute',
