@@ -147,16 +147,16 @@ export function buildHarnessLaunch(platform) {
   if (platform === 'darwin') {
     return {
       command: '/bin/zsh',
-      args: ['-lc', 'tail -f /dev/null | script -q /dev/null pnpm start'],
+      args: ['-lc', 'tail -f /dev/null | script -q /dev/null bun run start'],
       shell: false,
     };
   }
   if (platform === 'win32') {
-    return { command: 'pnpm', args: ['start'], shell: true };
+    return { command: 'bun', args: ['run', 'start'], shell: true };
   }
   return {
     command: '/bin/bash',
-    args: ['-lc', 'tail -f /dev/null | script -qefc "pnpm start" /dev/null'],
+    args: ['-lc', 'tail -f /dev/null | script -qefc "bun run start" /dev/null'],
     shell: false,
   };
 }

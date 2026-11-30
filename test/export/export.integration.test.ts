@@ -111,8 +111,8 @@ function launchHarnessProcess(
   // BSD script(1) takes the command as positional args; util-linux needs -c.
   const startCommand =
     process.platform === 'darwin'
-      ? 'tail -f /dev/null | script -q /dev/null pnpm start'
-      : 'tail -f /dev/null | script -qefc "pnpm start" /dev/null';
+      ? 'tail -f /dev/null | script -q /dev/null bun run start'
+      : 'tail -f /dev/null | script -qefc "bun run start" /dev/null';
   const child = spawn('/bin/zsh', ['-lc', startCommand], {
     cwd: ROOT,
     env: {

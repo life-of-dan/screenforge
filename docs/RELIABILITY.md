@@ -91,6 +91,6 @@ Run each on a release candidate and record pass/fail with the app log (`[recordi
 
 | #   | Steps                                                                                                                                         | Expected                                                            |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| E1  | `pnpm bench:export -- --release --json …` on macOS, Windows, Linux                                                                            | Fill in the table in EXPORT_BENCHMARKS.md                           |
+| E1  | `bun run bench:export -- --release --json …` on macOS, Windows, Linux                                                                            | Fill in the table in EXPORT_BENCHMARKS.md                           |
 | E2  | Export the colour-bar sample; compare a screenshot of the preview with a frame of the export in QuickTime, Windows Films & TV, VLC and Chrome | Same colours; note players that show washed-out blacks (full range) |
 | E3  | Export at 60 fps, step through frames in a player                                                                                             | No duplicated or dropped frames                                     |

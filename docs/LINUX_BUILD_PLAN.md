@@ -225,7 +225,7 @@ uiohook cannot see global input on Wayland. Strategy, in order:
 
 1. New `.github/workflows/build-linux.yml` on `linux-v*` tags (mirroring
    `build-windows.yml`): `ubuntu-22.04` runner (older glibc = wider
-   compatibility), `download:ffmpeg:linux`, `pnpm make:linux`, upload
+   compatibility), `download:ffmpeg:linux`, `bun run make:linux`, upload
    deb/rpm/AppImage/zip artifacts to R2 (extend
    `scripts/upload-release-to-r2*.sh`).
 2. Extend `ci.yml` to at least run `electron-forge package` on
@@ -243,7 +243,7 @@ uiohook cannot see global input on Wayland. Strategy, in order:
 | XWayland edge case | app must choose the Wayland path, not x11grab |
 | No-portal environment (bare WM) | clear error message, no crash |
 
-Also: `pnpm test:all` on ubuntu CI, `verify:packaged:export` for the export
+Also: `bun run test:all` on ubuntu CI, `verify:packaged:export` for the export
 worker on Linux (Pixi/WebGL in a hidden window — verify GPU/swiftshader
 fallback works on the runner).
 

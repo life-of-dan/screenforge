@@ -127,10 +127,10 @@ Pipeline in `useCanvasRenderer`:
 
 ## 11) Development commands
 
-- `pnpm start` - run Electron + renderer in dev mode
-- `pnpm lint` - lint TypeScript/TSX
-- `pnpm format` / `pnpm format:check` - prettier
-- `pnpm make` - package distributables
+- `bun run start` - run Electron + renderer in dev mode
+- `bun run lint` - lint TypeScript/TSX
+- `bun run format` / `bun run format:check` - prettier
+- `bun run make` - package distributables
 
 ## 12) Implementation guardrails for future tasks
 

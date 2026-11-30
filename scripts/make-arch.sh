@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a pacman package (packaging/arch/PKGBUILD) of this checkout into
-# out/make/pacman/x64. Extra arguments go to makepkg: `pnpm make:arch -si`
+# out/make/pacman/x64. Extra arguments go to makepkg: `bun run make:arch -si`
 # also installs what is missing to build it, and then the package itself.
 set -euo pipefail
 

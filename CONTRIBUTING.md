@@ -5,17 +5,16 @@ Screenforge desktop app (Electron + React).
 
 ## Getting set up
 
-**Prerequisites:** Node.js 22.12+, pnpm 10.7+ or 12 (pnpm 11 refuses to
-install, because it blocks a dependency of Electron Forge that comes from a
-git URL). pnpm settings live in `pnpm-workspace.yaml`.
+**Prerequisites:** [Bun](https://bun.sh) 1.4+ and Node.js 22.12+ (Vite and
+Vitest run on it). Package settings live in `bunfig.toml` and `package.json`.
 
 ```bash
 git clone https://github.com/screenforgeai/screenforge.git
 cd screenforge
-pnpm install
-pnpm download:ffmpeg:linux    # Linux only — Windows: pnpm download:ffmpeg:windows
+bun install
+bun run download:ffmpeg:linux    # Linux only — Windows: bun run download:ffmpeg:windows
 cp .env.example .env   # optional — only needed for signing/telemetry locally; never commit it
-pnpm start
+bun run start
 ```
 
 macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`;
@@ -24,13 +23,13 @@ Linux and Windows binaries are too large to commit, so they're downloaded.
 ## Before opening a PR
 
 ```bash
-pnpm lint         # ESLint
-pnpm format       # Prettier write
-pnpm test:unit    # Vitest unit tests
-pnpm test:export  # Export pipeline tests
+bun run lint         # ESLint
+bun run format       # Prettier write
+bun run test:unit    # Vitest unit tests
+bun run test:export  # Export pipeline tests
 ```
 
-All four should pass. CI runs `pnpm lint` and `pnpm test:unit` on every
+All four should pass. CI runs `bun run lint` and `bun run test:unit` on every
 PR, plus a secret scan that fails if a commit contains a credential.
 
 Release, signing and upload workflows only run in the upstream
@@ -42,7 +41,7 @@ builds ship with telemetry and auto-update turned off.
 Releasable app-code changes need a changeset:
 
 ```bash
-pnpm changeset
+bun run changeset
 ```
 
 Pick the appropriate bump (patch/minor/major) and describe the user-facing

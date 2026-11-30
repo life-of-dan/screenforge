@@ -5,19 +5,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-pnpm start              # Start in dev mode (Electron Forge + Vite HMR)
-pnpm lint               # ESLint check
-pnpm format             # Prettier write (src/**/*.{ts,tsx} and electron/**/*.ts)
-pnpm format:check       # Check formatting without writing
-pnpm test:unit          # Vitest unit tests
-pnpm test:export        # Export-specific tests (vitest.export.config.ts)
-pnpm test:all           # Both test suites
-pnpm test:unit:watch    # Vitest watch mode
-pnpm make               # Build distributable installers
-pnpm package            # Package the app
+bun run start              # Start in dev mode (Electron Forge + Vite HMR)
+bun run lint               # ESLint check
+bun run format             # Prettier write (src/**/*.{ts,tsx} and electron/**/*.ts)
+bun run format:check       # Check formatting without writing
+bun run test:unit          # Vitest unit tests
+bun run test:export        # Export-specific tests (vitest.export.config.ts)
+bun run test:all           # Both test suites
+bun run test:unit:watch    # Vitest watch mode
+bun run make               # Build distributable installers
+bun run package            # Package the app
 ```
 
-Always run `pnpm lint` and `pnpm format` after writing code.
+Always run `bun run lint` and `bun run format` after writing code.
 
 ## Architecture
 

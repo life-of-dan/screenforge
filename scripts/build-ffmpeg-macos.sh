@@ -24,7 +24,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -z "$SOURCE_DIR" ]]; then
-  echo "Usage: pnpm build:ffmpeg:macos -- /absolute/path/to/ffmpeg"
+  echo "Usage: bun run build:ffmpeg:macos -- /absolute/path/to/ffmpeg"
   echo "Or set SCREENFORGE_FFMPEG_SOURCE_DIR."
   exit 1
 fi

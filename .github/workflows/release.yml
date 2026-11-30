@@ -50,51 +50,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 10
-
-      - name: Configure pnpm linker for Electron Forge
-        run: pnpm config set node-linker hoisted --location project
+          bun-version: 1.4.4
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: pnpm
-
-      - name: Allow native DMG maker install build
-        run: |
-          set -euo pipefail
-
-          node <<'NODE'
-          const fs = require('node:fs');
-
-          const packageJsonPath = 'package.json';
-          const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-          const onlyBuiltDependencies = new Set(packageJson.pnpm?.onlyBuiltDependencies ?? []);
-
-          onlyBuiltDependencies.add('electron');
-          onlyBuiltDependencies.add('fs-xattr');
-          onlyBuiltDependencies.add('macos-alias');
-
-          packageJson.pnpm = {
-            ...(packageJson.pnpm ?? {}),
-            onlyBuiltDependencies: Array.from(onlyBuiltDependencies).sort(),
-          };
-
-          fs.writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
-          NODE
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Run lint
-        run: pnpm lint
+        run: bun run lint
 
       - name: Run unit tests
-        run: pnpm test:unit
+        run: bun run test:unit
 
       - name: Evaluate Apple signing and notarization readiness
         id: signing
@@ -179,7 +152,7 @@ jobs:
           echo "APPLE_API_KEY_PATH=$api_key_path" >> "$GITHUB_ENV"
 
       - name: Build native macOS helper
-        run: pnpm build:native:macos
+        run: bun run build:native:macos
 
       - name: Derive macOS updater feed URL
         env:

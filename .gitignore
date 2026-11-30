@@ -1,7 +1,7 @@
 # Logs
 logs
 *.log
-npm-debug.log*
+bun-debug.log*
 yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
@@ -42,8 +42,7 @@ typings/
 # TypeScript cache
 *.tsbuildinfo
 
-# Optional npm cache directory
-.npm
+# Optional package cache directory
 
 # Optional eslint cache
 .eslintcache
@@ -51,7 +50,7 @@ typings/
 # Optional REPL history
 .node_repl_history
 
-# Output of 'npm pack'
+# Output of packing the package
 *.tgz
 
 # Yarn Integrity file
@@ -92,7 +91,7 @@ typings/
 out/
 .packaging-cache/
 
-# makepkg, when run in packaging/arch instead of through pnpm make:arch
+# makepkg, when run in packaging/arch instead of through bun run make:arch
 packaging/arch/src/
 packaging/arch/pkg/
 *.pkg.tar*

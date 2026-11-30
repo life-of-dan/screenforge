@@ -1,0 +1,3 @@
+[install]
+# One flat node_modules: Vite, vitest and the timeline patch resolve packages from it.
+linker = "hoisted"

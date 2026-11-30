@@ -6,7 +6,7 @@ How long an export takes, measured the same way on every platform and every rele
 
 ## What is measured
 
-`pnpm bench:export -- --release` exports one fixed sample project twice:
+`bun run bench:export -- --release` exports one fixed sample project twice:
 
 | Preset    | Sample recording                            | Export settings                            |
 | --------- | ------------------------------------------- | ------------------------------------------ |
@@ -27,22 +27,22 @@ The definitions live in `scripts/bench-export-lib.mjs` (tested in `scripts/bench
 
 ## Running it
 
-The benchmark starts the real app (`pnpm start`) with the export harness, so it needs a normal dev setup: dependencies installed with their install scripts (the Electron binary), FFmpeg (`pnpm download:ffmpeg:*` or `SCREENFORGE_FFMPEG_PATH`), and a display. Close other heavy apps and keep the machine plugged in.
+The benchmark starts the real app (`bun run start`) with the export harness, so it needs a normal dev setup: dependencies installed with their install scripts (the Electron binary), FFmpeg (`bun run download:ffmpeg:*` or `SCREENFORGE_FFMPEG_PATH`), and a display. Close other heavy apps and keep the machine plugged in.
 
 ```bash
 # macOS
-pnpm bench:export -- --release --json bench-results/export-macos-arm64.json
+bun run bench:export -- --release --json bench-results/export-macos-arm64.json
 
 # Linux (X11 or Wayland session; on a headless box use a virtual display)
-xvfb-run -a pnpm bench:export -- --release --json bench-results/export-linux-x64.json
+xvfb-run -a bun run bench:export -- --release --json bench-results/export-linux-x64.json
 
 # Windows (PowerShell)
-pnpm bench:export -- --release --json bench-results/export-windows-x64.json
+bun run bench:export -- --release --json bench-results/export-windows-x64.json
 ```
 
-The Windows launcher (no `script(1)`, so `pnpm start` runs through the shell with an open stdin) has not been run yet. If it fails, please note it in the release checklist.
+The Windows launcher (no `script(1)`, so `bun run start` runs through the shell with an open stdin) has not been run yet. If it fails, please note it in the release checklist.
 
-Without `--release`, `pnpm bench:export` runs the small fixture manifests in `test/fixtures/export/manifests/` as before.
+Without `--release`, `bun run bench:export` runs the small fixture manifests in `test/fixtures/export/manifests/` as before.
 
 ### The JSON file
 

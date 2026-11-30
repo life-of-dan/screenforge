@@ -29,7 +29,7 @@ executable, invoked as a subprocess for capture, muxing, and export.
 ## libuiohook (via `uiohook-napi`)
 
 Mouse and keyboard event capture uses the
-[`uiohook-napi`](https://github.com/SnosMe/uiohook-napi) npm package
+[`uiohook-napi`](https://github.com/SnosMe/uiohook-napi) package
 (MIT), which compiles and links the native
 [`libuiohook`](https://github.com/kwhat/libuiohook) library directly into
 the app as a native Node addon.

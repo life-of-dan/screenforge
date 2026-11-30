@@ -347,13 +347,13 @@ function getNativeHelperPath(): string {
     if (app.isPackaged) {
       return path.join(process.resourcesPath, 'ScreenforgeCapture.exe');
     }
-    // Dev: run `pnpm build:native:windows` first to produce this binary.
+    // Dev: run `bun run build:native:windows` first to produce this binary.
     return path.join(app.getAppPath(), 'native', 'bin', 'win32-x64', 'ScreenforgeCapture.exe');
   }
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'ScreenforgeCapture');
   }
-  // Dev: run `pnpm build:native:macos` first to produce this binary.
+  // Dev: run `bun run build:native:macos` first to produce this binary.
   return path.join(app.getAppPath(), 'native', 'bin', 'ScreenforgeCapture');
 }
 

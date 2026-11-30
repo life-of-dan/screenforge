@@ -127,38 +127,38 @@ For a deeper tour, read [`docs/FOUNDATION.md`](./docs/FOUNDATION.md) and [`docs/
 
 ## Build from source
 
-**Prerequisites:** Node.js 22.12+ and pnpm 10.7+ or 12. pnpm 11 refuses to install, because it blocks a dependency of Electron Forge that comes from a git URL.
+**Prerequisites:** [Bun](https://bun.sh) 1.4+ and Node.js 22.12+.
 
 ```bash
 git clone https://github.com/screenforgeai/screenforge.git
 cd screenforge
-pnpm install
-pnpm download:ffmpeg:linux     # Linux only; on Windows: pnpm download:ffmpeg:windows
-pnpm start
+bun install
+bun run download:ffmpeg:linux     # Linux only; on Windows: bun run download:ffmpeg:windows
+bun run start
 ```
 
 macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linux and Windows binaries are too large to commit, so they are downloaded.
 
 | Command | What it does |
 |---|---|
-| `pnpm start` | Run in dev mode (Vite + HMR) |
-| `pnpm lint` | ESLint |
-| `pnpm format` | Prettier |
-| `pnpm test:unit` | Unit tests |
-| `pnpm test:export` | Export pipeline tests |
-| `pnpm make` | Build installers for your platform |
-| `pnpm make:arch` | Build a pacman package (Arch Linux, x64) |
+| `bun run start` | Run in dev mode (Vite + HMR) |
+| `bun run lint` | ESLint |
+| `bun run format` | Prettier |
+| `bun run test:unit` | Unit tests |
+| `bun run test:export` | Export pipeline tests |
+| `bun run make` | Build installers for your platform |
+| `bun run make:arch` | Build a pacman package (Arch Linux, x64) |
 
 Builds from forks ship with telemetry and auto-update turned off.
 
 ### Arch Linux
 
-`pnpm make:arch` builds a pacman package of your checkout, local changes included. It needs `base-devel`, and downloads FFmpeg if you haven't yet.
+`bun run make:arch` builds a pacman package of your checkout, local changes included. It needs `base-devel`, and downloads FFmpeg if you haven't yet.
 
 ```bash
-pnpm install
-pnpm make:arch        # prints the pacman -U command that installs the package
-pnpm make:arch -si    # or: also install missing dependencies, then the package
+bun install
+bun run make:arch        # prints the pacman -U command that installs the package
+bun run make:arch -si    # or: also install missing dependencies, then the package
 ```
 
 The package lands in `out/make/pacman/x64/`. Remove the app with `sudo pacman -R screenforge`.

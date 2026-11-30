@@ -9,11 +9,11 @@ This repository now uses a four-workflow CI/CD setup for `main`-based releases w
 File: `.github/workflows/ci.yml`
 
 - Triggers on pull requests, pushes to `main`, and manual dispatch.
-- Uses Node.js 22 + pnpm 10.
-- Installs dependencies with `pnpm install --frozen-lockfile`.
+- Uses Bun 1.4.4 + Node.js 22.
+- Installs dependencies with `bun install --frozen-lockfile`.
 - Runs:
-  - `pnpm lint`
-  - `pnpm test:unit`
+  - `bun run lint`
+  - `bun run test:unit`
 - Pull-request only changeset gate:
   - Releasable app-code changes must include a `.changeset/*.md` file.
   - Docs/chore-only PRs are exempt.
@@ -26,7 +26,7 @@ File: `.github/workflows/changesets.yml`
 - Triggers on pushes to `main` and manual dispatch.
 - Uses `changesets/action@v1` to:
   - Create/update a Release PR (`Version Packages`) when pending changesets exist.
-  - Run `pnpm ci:tag-release` after a release PR merge to create/push `vX.Y.Z` tag.
+  - Run `bun run ci:tag-release` after a release PR merge to create/push `vX.Y.Z` tag.
 - Enables auto-merge on the `Version Packages` PR after it is created or updated.
 - Uses GitHub's repository setting to auto-delete the `changeset-release/*` branch after merge.
 - The PR record itself is not deleted; GitHub keeps the merged PR in history.
@@ -38,7 +38,7 @@ File: `.github/workflows/release.yml`
 - Triggers on tags matching `v*` and manual dispatch.
 - Runs on `macos-latest` and builds `darwin arm64` distributables.
 - Runs lint + unit tests before packaging.
-- Builds native helper (`pnpm build:native:macos`).
+- Builds native helper (`bun run build:native:macos`).
 - Generates release notes from `CHANGELOG.md` before packaging so Electron Forge can embed them into the macOS updater manifest.
 - Builds macOS `.dmg` and `.zip` packages with Electron Forge.
 - Generates `out/make/zip/darwin/arm64/RELEASES.json` for the macOS updater feed.

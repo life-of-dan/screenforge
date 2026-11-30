@@ -12,7 +12,7 @@ reviews:
     drafts: false
   # Generated or binary files — nothing useful to review.
   path_filters:
-    - '!pnpm-lock.yaml'
+    - '!bun.lock'
     - '!CHANGELOG.md'
     - '!native/bin/**'
     - '!src/assets/**'

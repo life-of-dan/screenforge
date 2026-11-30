@@ -71,7 +71,7 @@ describe('buildHarnessLaunch', () => {
   it('uses BSD script(1) through zsh on macOS', () => {
     expect(buildHarnessLaunch('darwin')).toEqual({
       command: '/bin/zsh',
-      args: ['-lc', 'tail -f /dev/null | script -q /dev/null pnpm start'],
+      args: ['-lc', 'tail -f /dev/null | script -q /dev/null bun run start'],
       shell: false,
     });
   });
@@ -79,13 +79,17 @@ describe('buildHarnessLaunch', () => {
   it('uses util-linux script(1) through bash on Linux (zsh is not installed by default)', () => {
     expect(buildHarnessLaunch('linux')).toEqual({
       command: '/bin/bash',
-      args: ['-lc', 'tail -f /dev/null | script -qefc "pnpm start" /dev/null'],
+      args: ['-lc', 'tail -f /dev/null | script -qefc "bun run start" /dev/null'],
       shell: false,
     });
   });
 
-  it('runs pnpm through the shell on Windows, where there is no script(1)', () => {
-    expect(buildHarnessLaunch('win32')).toEqual({ command: 'pnpm', args: ['start'], shell: true });
+  it('runs bun through the shell on Windows, where there is no script(1)', () => {
+    expect(buildHarnessLaunch('win32')).toEqual({
+      command: 'bun',
+      args: ['run', 'start'],
+      shell: true,
+    });
   });
 });
 

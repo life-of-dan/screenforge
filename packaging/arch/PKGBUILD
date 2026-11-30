@@ -1,7 +1,7 @@
 # Builds a pacman package of the checkout this file is in, local changes
-# included. Run it with `pnpm make:arch`, after `pnpm install`.
+# included. Run it with `bun run make:arch`, after `bun install`.
 #
-# Node.js and pnpm are not in makedepends: they often come from a version
+# Node.js and Bun are not in makedepends: they often come from a version
 # manager instead of pacman.
 
 _root="$(dirname "$(dirname "$startdir")")"
@@ -68,7 +68,7 @@ build() {
   cd "$_root"
 
   if [[ ! -x node_modules/.bin/electron-forge ]]; then
-    echo 'Dependencies are missing. Run "pnpm install" first.' >&2
+    echo 'Dependencies are missing. Run "bun install" first.' >&2
     return 1
   fi
 

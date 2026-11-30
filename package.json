@@ -5,6 +5,7 @@
   "description": "A free, open-source screen recording tool that automatically zooms and tracks your cursor to create polished screen recordings. No watermark, no subscriptions.",
   "main": ".vite/build/main.js",
   "private": true,
+  "packageManager": "bun@1.4.4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/screenforgeai/screenforge.git"
@@ -21,7 +22,7 @@
     "lint": "eslint --ext .ts,.tsx .",
     "test:unit": "vitest run",
     "test:export": "vitest run --config vitest.export.config.ts",
-    "test:all": "pnpm test:unit && pnpm test:export",
+    "test:all": "bun run test:unit && bun run test:export",
     "bench:export": "node scripts/bench-export.mjs",
     "verify:packaged:export": "node scripts/verify-packaged-export.mjs",
     "test:unit:watch": "vitest",
@@ -140,5 +141,13 @@
     "uiohook-napi": "^1.5.4",
     "wavefile": "^11.0.0",
     "zustand": "^5.0.11"
+  },
+  "trustedDependencies": [
+    "electron",
+    "fs-xattr",
+    "macos-alias"
+  ],
+  "patchedDependencies": {
+    "@xzdarcy/react-timeline-editor@1.0.0": "patches/@xzdarcy__react-timeline-editor@1.0.0.patch"
   }
 }
