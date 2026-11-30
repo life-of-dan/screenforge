@@ -10,6 +10,7 @@ mod files;
 mod log;
 mod media;
 mod notes;
+mod onboarding;
 mod overlay;
 mod pickers;
 mod projects;
@@ -88,7 +89,11 @@ fn main() {
                 env!("CARGO_PKG_VERSION")
             ));
             app.manage(Arc::clone(&state));
-            windows::open_main(app.handle(), &state)?;
+            if onboarding::is_due(&state) {
+                onboarding::open(app.handle(), &state)?;
+            } else {
+                windows::open_main(app.handle(), &state)?;
+            }
             let (handle, held) = (app.handle().clone(), Arc::clone(&state));
             // What can wait until the window is there.
             threads::spawn("sf-start", Role::Background, move || {

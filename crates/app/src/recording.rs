@@ -200,6 +200,12 @@ pub fn stop(context: &Context, _call: &Call) -> Result<Value> {
             .state
             .log
             .info(&format!("[recording] no clicks or keys: {why}"));
+        if !context.state.told_blind.swap(true, Ordering::Relaxed) {
+            crate::system::notify(
+                context,
+                &format!("Clicks and keys were not recorded: {why}"),
+            );
+        }
     }
     result(&finished)
 }

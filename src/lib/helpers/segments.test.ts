@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MediaSegment } from 'src/types/timeline';
-import { findSegmentIdAtPlayhead, sortMediaSegments } from './segments';
+import { findSegmentIdAtPlayhead, sortMediaSegments, splitMediaSegmentsAtTime } from './segments';
 
 const seg = (id: string, timelineStart: number, timelineEnd: number): MediaSegment => ({
   id,
@@ -36,5 +36,17 @@ describe('findSegmentIdAtPlayhead', () => {
 
   it('finds nothing on an empty timeline', () => {
     expect(findSegmentIdAtPlayhead([], 3)).toBeNull();
+  });
+});
+
+describe('splitMediaSegmentsAtTime', () => {
+  it('splits a sped-up segment where it is heard and seen', () => {
+    const fast = { ...seg('a', 0, 5), sourceEnd: 10, speed: 2, cursorEnabled: false };
+    const [left, right] = splitMediaSegmentsAtTime([fast], 2);
+    expect([left.timelineEnd, left.sourceEnd]).toEqual([2, 4]);
+    expect([right.timelineStart, right.sourceStart]).toEqual([2, 4]);
+    expect([right.timelineEnd, right.sourceEnd]).toEqual([5, 10]);
+    expect([left.speed, right.speed]).toEqual([2, 2]);
+    expect([left.cursorEnabled, right.cursorEnabled]).toEqual([false, false]);
   });
 });

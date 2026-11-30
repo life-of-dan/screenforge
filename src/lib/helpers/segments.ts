@@ -204,33 +204,23 @@ export function splitMediaSegmentsAtTime(
   }
 
   const seg = ordered[splitIdx];
-  const sourceSplit = seg.sourceStart + (time - seg.timelineStart);
+  const sourceSplit = seg.sourceStart + (time - seg.timelineStart) * (seg.speed ?? 1);
   const splitKey = Math.round(time * 1000);
 
   const left: MediaSegment = {
+    ...seg,
     id: `${seg.id}-a-${splitKey}`,
-    timelineStart: seg.timelineStart,
     timelineEnd: time,
-    sourceStart: seg.sourceStart,
     sourceEnd: sourceSplit,
-    videoEnabled: seg.videoEnabled,
-    audioEnabled: seg.audioEnabled,
-    transitionIn: seg.transitionIn,
     transitionOut: { type: 'fade', duration: 0.35 },
-    speed: seg.speed,
   };
 
   const right: MediaSegment = {
+    ...seg,
     id: `${seg.id}-b-${splitKey}`,
     timelineStart: time,
-    timelineEnd: seg.timelineEnd,
     sourceStart: sourceSplit,
-    sourceEnd: seg.sourceEnd,
-    videoEnabled: seg.videoEnabled,
-    audioEnabled: seg.audioEnabled,
     transitionIn: { type: 'fade', duration: 0.35 },
-    transitionOut: seg.transitionOut,
-    speed: seg.speed,
   };
 
   return [...ordered.slice(0, splitIdx), left, right, ...ordered.slice(splitIdx + 1)];

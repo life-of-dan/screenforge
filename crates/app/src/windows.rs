@@ -3,6 +3,7 @@
 use anyhow::Result;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
+use crate::onboarding::ONBOARDING;
 use crate::state::State;
 
 pub const MAIN: &str = "main";
@@ -61,7 +62,11 @@ pub fn ui_font() -> Option<String> {
 }
 
 pub fn raise(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    // Before the first use is over there is no main window.
+    let window = app
+        .get_webview_window(MAIN)
+        .or_else(|| app.get_webview_window(ONBOARDING));
+    if let Some(window) = window {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();

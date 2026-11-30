@@ -10,8 +10,8 @@ use tauri::{AppHandle, Emitter};
 use crate::call::Call;
 use crate::state::State;
 use crate::{
-    captions, export, files, notes, pickers, projects, recording, screenshot, sources, system,
-    toolbar,
+    captions, export, files, notes, onboarding, pickers, projects, recording, screenshot, sources,
+    system, toolbar,
 };
 
 /// What a handler works with.
@@ -110,6 +110,11 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("library:get-all", projects::all),
     ("library:save", projects::save),
     ("music:save", files::save_music),
+    ("onboarding:finish", onboarding::finish),
+    ("onboarding:get-state", onboarding::get_state),
+    ("onboarding:request-permission", system::granted),
+    ("onboarding:resize", onboarding::resize),
+    ("onboarding:set-resume-step", system::nothing),
     ("presets:delete", projects::delete_preset),
     ("presets:get-all", projects::presets),
     ("presets:save", projects::save_preset),
@@ -178,7 +183,6 @@ pub static NOT_YET: &[(&str, &str)] = &[
     ("export:start", "The old exporter"),
     ("export:write-", "The old exporter"),
     ("ffmpeg:install", "Installing FFmpeg"),
-    ("onboarding:", "Onboarding"),
     // Recorders in a page, which this app has none of.
     ("recording:merge-audio", "Recording in a page"),
     ("recording:save", "Recording in a page"),

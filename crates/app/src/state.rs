@@ -28,6 +28,8 @@ pub struct State {
     /// What stops the export under way, and its name.
     pub exporting: Mutex<Option<(String, Arc<AtomicBool>)>>,
     pub stage: Stage,
+    /// Whether the user was told that clicks and keys cannot be read. Once is enough.
+    pub told_blind: AtomicBool,
     pub tray: Mutex<Option<ksni::blocking::Handle<AppTray>>>,
     pub shortcuts: Mutex<Option<Shortcuts>>,
     /// Where the last file was picked.
@@ -70,6 +72,7 @@ impl State {
             transcribing: Mutex::default(),
             exporting: Mutex::default(),
             stage: Stage::default(),
+            told_blind: AtomicBool::new(false),
             tray: Mutex::default(),
             shortcuts: Mutex::default(),
             last_folder: Mutex::default(),

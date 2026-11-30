@@ -78,6 +78,11 @@ fn perform(context: &Context, action: Action) -> Result<()> {
     let stage = &context.state.stage;
     let recording = lock(&stage.active).is_some();
     let busy = recording || stage.busy.load(Ordering::Relaxed) || lock(&stage.pick).is_some();
+    if context.app.get_webview_window(MAIN).is_none() && action != Action::Quit {
+        // Still at the first start's window.
+        windows::raise(&context.app);
+        return Ok(());
+    }
     match action {
         Action::Open => windows::raise(&context.app),
         Action::Record if !busy => {
