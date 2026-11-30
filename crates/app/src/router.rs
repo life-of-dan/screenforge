@@ -10,8 +10,8 @@ use tauri::{AppHandle, Emitter};
 use crate::call::Call;
 use crate::state::State;
 use crate::{
-    captions, export, files, notes, onboarding, pickers, projects, recording, screenshot, sources,
-    system, toolbar,
+    captions, export, files, live, notes, onboarding, pickers, projects, recording, screenshot,
+    sources, system, toolbar,
 };
 
 /// What a handler works with.
@@ -109,6 +109,11 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("library:delete", projects::delete),
     ("library:get-all", projects::all),
     ("library:save", projects::save),
+    ("live:answer", live::answered),
+    ("live:apply", live::apply),
+    ("live:ready", live::ready),
+    ("live:save", live::save),
+    ("live:undo", live::undo),
     ("music:save", files::save_music),
     ("onboarding:finish", onboarding::finish),
     ("onboarding:get-state", onboarding::get_state),
@@ -280,6 +285,7 @@ mod tests {
             "camera-preview:picture",
             "devices:",
             "export:render",
+            "live:",
             "screenshot:read",
             "whats-new:launch",
             "window-picker:",

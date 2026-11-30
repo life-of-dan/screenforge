@@ -5,6 +5,7 @@
 
 pub mod edit;
 pub mod library;
+pub mod live;
 pub mod paths;
 pub mod project;
 pub mod settings;
@@ -12,6 +13,6 @@ pub mod threads;
 pub mod timeline;
 
 pub use edit::{EditError, EditOperation, apply_edits};
-pub use library::Library;
+pub use library::{Edited, Library};
 pub use project::Project;
 pub use settings::{Presets, Settings};

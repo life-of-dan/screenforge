@@ -891,6 +891,33 @@ export interface WindowPickerApi {
   cancel: () => void;
 }
 
+/** What another program asks of the project that is open. */
+export type LiveRequest = { number: number; project: string } & (
+  | { do: 'flush' }
+  | { do: 'edit'; revision: string; operations: unknown[] }
+  | { do: 'undo' }
+);
+
+export interface LiveEditsApi {
+  onRequest: (cb: (request: LiveRequest) => void) => () => void;
+  /** Projects that are not open were changed on disk. */
+  onChanged: (cb: () => void) => () => void;
+  /** Says that requests are heard from now on. */
+  ready: () => void;
+  /** A value, null when the project is not open, or what is wrong. */
+  answer: (number: number, value: unknown, error?: string) => void;
+  /** What the operations make of a project, without saving it. */
+  apply: (
+    project: SavedProject,
+    operations: unknown[],
+    revision: string,
+  ) => Promise<{ project: SavedProject; done: string[]; duration: number }>;
+  /** Saves what an edit made, keeping the version before. */
+  save: (project: SavedProject, revision: string) => Promise<SavedProject>;
+  /** Takes the last edit back on disk. */
+  undo: (id: string) => Promise<SavedProject>;
+}
+
 export interface ScreenforgeAPI {
   onPreloadProgress: (cb: (p: PreloadProgress) => void) => () => void;
   onUpdaterStateChanged: (cb: (state: UpdaterState) => void) => () => void;
@@ -1117,6 +1144,8 @@ export interface ScreenforgeAPI {
   cameraPicture?: (seen: number) => Promise<{ number: number; jpeg: string } | null>;
   /** Rust app only: the pause shortcut was pressed. */
   onPauseRequested?: (cb: () => void) => () => void;
+  /** Rust app only: edits that another program, such as Claude, makes of the open project. */
+  liveEdits?: LiveEditsApi;
   /** Rust app only: draws and writes the video. Reports through onExportProgress. */
   renderProject?: (request: NativeExportRequest) => Promise<ExportResult>;
   openCameraPreview: (deviceId: string | null) => void;

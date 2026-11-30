@@ -66,6 +66,11 @@ pub fn project(project: &Project) -> Value {
 }
 
 /// The spoken words, or `None` when the video was never transcribed.
+/// Which version of a project this is.
+pub fn revision(project: &Project) -> String {
+    saved_at(project)
+}
+
 pub fn transcript(project: &Project) -> Option<Value> {
     let lines = project.settings("captions")?.get("segments")?.as_array()?;
     if lines.is_empty() {

@@ -4159,6 +4159,7 @@ dependencies = [
  "base64 0.22.1",
  "rmcp",
  "schemars 1.2.3",
+ "screenforge-captions",
  "screenforge-core",
  "screenforge-media",
  "screenforge-render",

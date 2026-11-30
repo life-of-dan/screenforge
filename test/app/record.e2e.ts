@@ -258,10 +258,11 @@ async function tryIt(main: Page, pattern: () => ChildProcess): Promise<void> {
   await selector.until('document.body.innerText.length > 0');
   await sleep(800);
   point('drag', 320, 180, 800, 450, 'wait', 300);
+  // The click closes the page, so it is answered first.
   await selector.until(
     `(() => { const button = [...document.querySelectorAll('button')].find((b) =>
         /record/i.test(b.textContent) || /record/i.test(b.ariaLabel ?? ''));
-      if (!button) { return false; } button.click(); return true; })()`,
+      if (!button) { return false; } setTimeout(() => button.click(), 100); return true; })()`,
   );
   const area = await selecting;
   check('an area is drawn', !!area && Math.abs(area.width - 480) < 4, area);

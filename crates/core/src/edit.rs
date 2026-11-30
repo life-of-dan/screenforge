@@ -4,14 +4,14 @@ use std::collections::HashSet;
 use std::fmt;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::project::{Clip, Extra, MaskClip, Project, TextClip, ZoomClip};
 use crate::timeline::{self, Cut, MIN_CLIP};
 
 /// One change to a project. Times are seconds on the edited timeline.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EditOperation {
     /// Renames the project.
@@ -102,9 +102,16 @@ pub enum EditOperation {
         group: SettingsGroup,
         changes: Map<String, Value>,
     },
+    /// Puts a transcription's captions in and shows them. Only a transcription makes one.
+    #[schemars(skip)]
+    SetCaptions {
+        segments: Vec<Value>,
+        model: String,
+        language: String,
+    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsGroup {
     /// Background, padding, corners, shadow, crop and aspect ratio.
@@ -473,6 +480,22 @@ fn apply(project: &mut Project, operation: &EditOperation) -> Outcome {
             Ok(format!("removed {id}"))
         }
         Op::UpdateSettings { group, changes } => update_settings(project, *group, changes),
+        Op::SetCaptions {
+            segments,
+            model,
+            language,
+        } => {
+            let group = SettingsGroup::Captions;
+            let mut captions = group.defaults();
+            let saved = project.extra.get(group.key()).cloned();
+            merge(&mut captions, &saved.unwrap_or(Value::Null));
+            captions["segments"] = json!(segments);
+            captions["model"] = json!(model);
+            captions["language"] = json!(language);
+            captions["captionsEnabled"] = json!(true);
+            project.extra.insert(group.key().into(), captions);
+            Ok(format!("captioned, in {} lines", segments.len()))
+        }
     }
 }
 
@@ -920,5 +943,34 @@ mod tests {
             serde_json::from_value::<EditOperation>(json!({ "op": "split", "time": 1, "x": 2 }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_transcription_is_put_in_and_shown() {
+        let mut project = project();
+        let lines = vec![json!({ "id": "c", "start": 0.0, "end": 1.0, "text": "Hi", "words": [] })];
+        let captions = EditOperation::SetCaptions {
+            segments: lines.clone(),
+            model: "small".into(),
+            language: "en".into(),
+        };
+        apply_edits(&mut project, &[captions]).unwrap();
+        let captions = &project.extra["captions"];
+        assert_eq!(captions["segments"], json!(lines));
+        assert_eq!(captions["captionsEnabled"], true);
+        // Claude is not offered it.
+        let schema = schemars::schema_for!(EditOperation);
+        let schema = serde_json::to_string(&schema).unwrap();
+        assert!(schema.contains("add_zoom") && !schema.contains("set_captions"));
+    }
+
+    #[test]
+    fn operations_survive_being_sent_on() {
+        let sent = json!([{ "op": "add_zoom", "start": 1.0, "end": 2.0, "cinematic": true },
+            { "op": "update_settings", "group": "cursor", "changes": { "size": 120 } }]);
+        let read: Vec<EditOperation> = serde_json::from_value(sent).unwrap();
+        let again: Vec<EditOperation> =
+            serde_json::from_value(serde_json::to_value(&read).unwrap()).unwrap();
+        assert_eq!(format!("{read:?}"), format!("{again:?}"));
     }
 }

@@ -4,6 +4,8 @@ import { decideWhatsNew } from 'src/lib/whatsNew/decision';
 import type {
   DisplayPickerPurpose,
   ExportResult,
+  LiveEditsApi,
+  LiveRequest,
   NativeDevice,
   NativeDevices,
   NativeExportRequest,
@@ -99,6 +101,28 @@ const onScreenshotCaptured: ScreenforgeAPI['onScreenshotCaptured'] = (cb) =>
     })().catch((error: unknown) => console.error('[screenshot:captured]', error));
   });
 
+const projectNow = async (made: Promise<StoredProjectLike>) => normalizeSavedProject(await made);
+
+const liveEdits: LiveEditsApi = {
+  onRequest: createSubscription<LiveRequest>('live:request'),
+  onChanged: createVoidSubscription('live:changed'),
+  ready: () => {
+    void call('live:ready', []);
+  },
+  answer: (number, value, error) => {
+    void call('live:answer', [number, value, error ?? null]);
+  },
+  apply: async (project, operations, revision) => {
+    const made = await call<{ project: StoredProjectLike; done: string[]; duration: number }>(
+      'live:apply',
+      [project, operations, revision],
+    );
+    return { ...made, project: normalizeSavedProject(made.project) };
+  },
+  save: (project, revision) => projectNow(call('live:save', [project, revision])),
+  undo: (id) => projectNow(call('live:undo', [id])),
+};
+
 watchPlayers();
 watchDrags((x, y) => call('app:drag-window', [x, y]));
 
@@ -111,6 +135,7 @@ window.screenforge = {
   saveProject: async (project: SavedProject) =>
     normalizeSavedProject(await screenforgeBridge.saveProject(normalizeSavedProject(project))),
   nativeDevices,
+  liveEdits,
   pickDisplay,
   pickWindow: () => call<string | null>('window-picker:open', []),
   windowPicker,

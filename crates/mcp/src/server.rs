@@ -1,17 +1,22 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use base64::Engine;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
+use screenforge_core::live::{self, Request};
 use screenforge_core::project::Project;
-use screenforge_core::{EditOperation, Library, apply_edits};
+use screenforge_core::{EditOperation, Library, paths};
 use screenforge_media::Quality;
 use screenforge_render::export::{Format, Options, Resolution, still};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::exports::{Exports, checked_output};
-use crate::{activity, describe};
+use crate::{activity, captioning, describe};
 
 pub struct Screenforge {
     library: Library,
@@ -90,6 +95,29 @@ pub struct StartExport {
     pub quality: Option<VideoQuality>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptionModel {
+    Tiny,
+    Base,
+    Small,
+    Medium,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeCaptions {
+    /// The project's id, from list_projects.
+    pub id: String,
+    /// Larger ones hear better. Default the best that is here, up to small.
+    pub model: Option<CaptionModel>,
+    /// What is spoken, as a code such as "en". Found out when left out.
+    pub language: Option<String>,
+    /// Allows a model that is not here to be downloaded, 43 to 823 MB. Ask the person first.
+    #[serde(default)]
+    pub download: bool,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportId {
@@ -116,8 +144,39 @@ impl Screenforge {
         }
     }
 
+    /// The project as it is seen: the app, if it has it open, saves it first.
     fn load(&self, id: &str) -> Result<Project, String> {
+        let flush = Request::Flush {
+            project: id.to_owned(),
+        };
+        // Should the app not answer, what was last saved can still be read.
+        let _ = live::ask(self.library.data_dir(), &flush);
         self.library.load(id).map_err(failed)
+    }
+
+    /// Edits in the running app, or else on disk.
+    fn edit(
+        &self,
+        id: &str,
+        revision: &str,
+        operations: Vec<EditOperation>,
+    ) -> Result<Value, String> {
+        let request = Request::Edit {
+            project: id.to_owned(),
+            revision: revision.to_owned(),
+            operations,
+        };
+        if let Some(edited) = live::ask(self.library.data_dir(), &request).map_err(failed)? {
+            return Ok(edited);
+        }
+        let Request::Edit { operations, .. } = &request else {
+            return Err("that is no edit".into());
+        };
+        let edited = self
+            .library
+            .edit(id, revision, operations)
+            .map_err(failed)?;
+        serde_json::to_value(edited).map_err(failed)
     }
 }
 
@@ -187,14 +246,12 @@ impl Screenforge {
     fn get_transcript(&self, Parameters(ProjectId { id }): Parameters<ProjectId>) -> Answer {
         match describe::transcript(&self.load(&id)?) {
             Some(lines) => answer(json!({ "lines": lines })),
-            None => {
-                Err("this video has no transcript; it is made in the app, under Captions".into())
-            }
+            None => Err("this video has no transcript; caption_project makes one".into()),
         }
     }
 
     #[tool(
-        description = "Changes a project. All operations are made, or none when one fails. The version before is kept for undo_edit. Returns the new revision, for the next edit. Cutting moves everything after it, so cut from the end towards the start, or plan times accordingly.",
+        description = "Changes a project. All operations are made, or none when one fails. When it is open in the app, the person sees the change at once and can undo it there. The version before is kept for undo_edit. Returns the new revision, for the next edit. Cutting moves everything after it, so cut from the end towards the start, or plan times accordingly.",
         annotations(
             title = "Edit a project",
             read_only_hint = false,
@@ -207,17 +264,7 @@ impl Screenforge {
         if edit.operations.is_empty() {
             return Err("operations is empty".into());
         }
-        let mut project = self.load(&edit.id)?;
-        let done = apply_edits(&mut project, &edit.operations).map_err(failed)?;
-        let revision = self
-            .library
-            .save_edit(&mut project, &edit.revision)
-            .map_err(failed)?;
-        answer(json!({
-            "revision": revision,
-            "duration": project.timeline_duration(),
-            "done": done,
-        }))
+        answer(self.edit(&edit.id, &edit.revision, edit.operations)?)
     }
 
     #[tool(
@@ -231,6 +278,12 @@ impl Screenforge {
         )
     )]
     fn undo_edit(&self, Parameters(ProjectId { id }): Parameters<ProjectId>) -> Answer {
+        let undo = Request::Undo {
+            project: id.clone(),
+        };
+        if let Some(undone) = live::ask(self.library.data_dir(), &undo).map_err(failed)? {
+            return answer(undone);
+        }
         let revision = self.library.undo_edit(&id).map_err(failed)?;
         answer(json!({ "revision": revision }))
     }
@@ -238,6 +291,45 @@ impl Screenforge {
 
 #[tool_router(router = export_router)]
 impl Screenforge {
+    #[tool(
+        description = "Listens to the recording and captions it, on this computer. Replaces the captions there are, and shows them. Takes a second or so for a minute of speech on a GPU, longer without one. Then get_transcript has what was said.",
+        annotations(
+            title = "Make captions",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn caption_project(
+        &self,
+        Parameters(request): Parameters<MakeCaptions>,
+        context: RequestContext<RoleServer>,
+    ) -> Answer {
+        let project = self.load(&request.id)?;
+        let models = self.library.data_dir().join(paths::MODELS);
+        let model = captioning::model(request.model, &models, request.download)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let work = tokio::task::spawn_blocking(move || {
+            captioning::listen(&project, model, request.language.as_deref(), &models, &stop)
+        });
+        let heard = tokio::select! {
+            heard = work => heard.map_err(failed)?.map_err(failed)?,
+            () = context.ct.cancelled() => {
+                cancel.store(true, Ordering::Relaxed);
+                return Err("cancelled".into());
+            }
+        };
+        let captions = heard.operation.clone();
+        // It only changes the captions, so what else was changed meanwhile can stay.
+        let revision = describe::revision(&self.load(&request.id)?);
+        let mut edited = self.edit(&request.id, &revision, vec![captions])?;
+        edited["language"] = json!(heard.language);
+        edited["ran_on"] = json!(heard.device);
+        answer(edited)
+    }
+
     #[tool(
         description = "Shows the video at one moment, as an export would draw it. Use it to check zooms, masks and text after editing. Parts the renderer cannot draw yet are missing from the picture and named.",
         annotations(

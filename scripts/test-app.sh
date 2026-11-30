@@ -9,11 +9,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 bunx vite build -c vite.app.config.mts --logLevel warn
 cargo build -p screenforge-app --features bundled,inspect
+cargo build -p screenforge-mcp
 cargo build -p screenforge-capture --example pointer
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 built="$PWD/${CARGO_TARGET_DIR:-target}/debug"
-timeout 300 scripts/app-sandbox.sh --bind "$work" bun test/app/app.e2e.ts "$built/screenforge" "$work"
+timeout 300 scripts/app-sandbox.sh --bind "$work" \
+  bun test/app/app.e2e.ts "$built/screenforge" "$built/screenforge-mcp" "$work"
 if ! command -v Hyprland kwin_wayland grim ffplay > /dev/null; then
   echo "skipped recording: it needs Hyprland, kwin_wayland, grim and ffplay"
   exit 0

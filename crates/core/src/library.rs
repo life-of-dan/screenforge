@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
+use crate::edit::{EditOperation, apply_edits};
 use crate::project::Project;
 
 /// How many earlier versions of a project are kept.
@@ -27,6 +28,16 @@ pub struct ProjectSummary {
     pub name: String,
     pub saved_at: String,
     pub duration: f64,
+}
+
+/// What came of an edit.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Edited {
+    /// The project's new one.
+    pub revision: String,
+    pub duration: f64,
+    /// What each operation did.
+    pub done: Vec<String>,
 }
 
 impl Library {
@@ -118,6 +129,17 @@ impl Library {
         project.extra.insert("savedAt".into(), json!(now));
         write_atomic(&path, &serde_json::to_vec(project)?)?;
         Ok(now)
+    }
+
+    /// Makes edits of the version `revision` names.
+    pub fn edit(&self, id: &str, revision: &str, operations: &[EditOperation]) -> Result<Edited> {
+        let mut project = self.load(id)?;
+        let done = apply_edits(&mut project, operations)?;
+        Ok(Edited {
+            revision: self.save_edit(&mut project, revision)?,
+            duration: project.timeline_duration(),
+            done,
+        })
     }
 
     /// Every project as it is on disk, newest first. Files that are not projects are left out.

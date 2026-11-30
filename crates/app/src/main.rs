@@ -7,6 +7,7 @@ mod call;
 mod captions;
 mod export;
 mod files;
+mod live;
 mod log;
 mod media;
 mod notes;
@@ -97,6 +98,7 @@ fn main() {
             let (handle, held) = (app.handle().clone(), Arc::clone(&state));
             // What can wait until the window is there.
             threads::spawn("sf-start", Role::Background, move || {
+                live::start(&handle, &held);
                 tray::start(&handle, &held);
                 actions::offer_shortcuts(&handle, &held);
                 recording::forget_old(&held);

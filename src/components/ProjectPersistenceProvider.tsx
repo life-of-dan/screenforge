@@ -5,9 +5,11 @@ import { captureProjectThumbnail } from 'src/lib/utils';
 import { capturePreviewThumbnailCanvas } from 'src/lib/pixi/previewThumbnail';
 import { getStrictContext } from 'src/lib/get-strict-context';
 import { createProjectSnapshotFromState } from 'src/lib/project-snapshot';
+import { useTranslation } from 'react-i18next';
 import { useStore, type AppStore } from '../store';
 import type { SavedProject } from '../types';
 import { MOTION_VERSION } from '../lib/animation/migrateTransitions';
+import { useLiveEdits } from '../hooks/useLiveEdits';
 
 const AUTOSAVE_DELAY_MS = 5_000;
 const SAVE_STATUS_LINGER_MS = 3000;
@@ -107,9 +109,13 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
   const [titlePopoverOpen, setTitlePopoverOpen] = React.useState(false);
   // Tracks the editVersion at the time of the last successful save. null means
   // this session has never been saved (new recording, no persisted baseline).
-  const [lastPersistedEditVersion, setLastPersistedEditVersion] = React.useState<number | null>(
-    null,
-  );
+  const [lastPersistedEditVersion, setPersistedVersion] = React.useState<number | null>(null);
+  // The same, for code that cannot wait for the next render.
+  const persistedVersionRef = React.useRef<number | null>(null);
+  const setLastPersistedEditVersion = React.useCallback((version: number | null) => {
+    persistedVersionRef.current = version;
+    setPersistedVersion(version);
+  }, []);
 
   const saveTimerRef = React.useRef<number | null>(null);
   const saveStatusTimerRef = React.useRef<number | null>(null);
@@ -138,6 +144,18 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
     }
   }, []);
 
+  const listProject = React.useCallback(
+    (saved: SavedProject) => {
+      const projects = useStore.getState().savedProjects;
+      setSavedProjects(
+        projects.some((item) => item.id === saved.id)
+          ? projects.map((item) => (item.id === saved.id ? saved : item))
+          : [saved, ...projects],
+      );
+    },
+    [setSavedProjects],
+  );
+
   const runSave = React.useCallback(async () => {
     clearPendingTimer();
 
@@ -165,16 +183,7 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
         return false;
       }
 
-      const freshProjects = useStore.getState().savedProjects;
-      const existingProjectIndex = freshProjects.findIndex((item) => item.id === saved.id);
-
-      if (existingProjectIndex === -1) {
-        setSavedProjects([saved, ...freshProjects]);
-      } else {
-        const nextProjects = [...freshProjects];
-        nextProjects[existingProjectIndex] = saved;
-        setSavedProjects(nextProjects);
-      }
+      listProject(saved);
       setCurrentProjectId(saved.id);
       setLastPersistedEditVersion(editVersionAtSave);
       setIsTitleRequired(false);
@@ -195,7 +204,14 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
         }, SAVE_STATUS_LINGER_MS);
       }
     }
-  }, [clearPendingTimer, clearSaveStatusTimer, setCurrentProjectId, setSavedProjects, videoRef]);
+  }, [
+    clearPendingTimer,
+    clearSaveStatusTimer,
+    listProject,
+    setCurrentProjectId,
+    setLastPersistedEditVersion,
+    videoRef,
+  ]);
 
   const queueSave = React.useCallback(() => {
     if (!inFlightSaveRef.current) {
@@ -249,7 +265,7 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
     setIsTitleRequired(false);
     setTitlePopoverOpen(false);
     setLastPersistedEditVersion(null);
-  }, [clearPendingTimer, clearSaveStatusTimer]);
+  }, [clearPendingTimer, clearSaveStatusTimer, setLastPersistedEditVersion]);
 
   const beginNewRecording = React.useCallback(() => {
     sessionRef.current += 1;
@@ -260,7 +276,7 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
     setLastPersistedEditVersion(null);
     setIsTitleRequired(true);
     setTitlePopoverOpen(true);
-  }, [clearPendingTimer, clearSaveStatusTimer]);
+  }, [clearPendingTimer, clearSaveStatusTimer, setLastPersistedEditVersion]);
 
   const setLoadedProject = React.useCallback(
     (_project: SavedProject) => {
@@ -275,8 +291,37 @@ const ProjectPersistenceProvider = ({ children, videoRef }: ProjectPersistencePr
       // project starts with hasUnsavedChanges === false.
       setLastPersistedEditVersion(useStore.getState().editVersion);
     },
-    [clearPendingTimer, clearSaveStatusTimer],
+    [clearPendingTimer, clearSaveStatusTimer, setLastPersistedEditVersion],
   );
+
+  const { t } = useTranslation('common');
+  useLiveEdits({
+    state: useStore.getState,
+    isOpen: (id) =>
+      persistedVersionRef.current !== null &&
+      useStore.getState().currentProjectId === id &&
+      useStore.getState().recordingResult !== null,
+    project: () => {
+      const state = useStore.getState();
+      const existing = state.savedProjects.find((item) => item.id === state.currentProjectId);
+      return buildProjectFromState(state, videoRef, existing?.thumbnail);
+    },
+    saveAll: async () => {
+      // A save under way may have begun before the last change.
+      await inFlightSaveRef.current;
+      return (
+        useStore.getState().editVersion === persistedVersionRef.current ||
+        ((await queueSave()) && useStore.getState().editVersion === persistedVersionRef.current)
+      );
+    },
+    saved: (project, version) => {
+      listProject(project);
+      setLastPersistedEditVersion(version);
+    },
+    tell: () => {
+      toast.success(t('claudeEdited'));
+    },
+  });
 
   const submitTitle = React.useCallback(
     async (name: string) => {

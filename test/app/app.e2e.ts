@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Page } from './inspector';
 
-const [binary, work] = process.argv.slice(2);
+const [binary, mcp, work] = process.argv.slice(2);
 const data = path.join(work, 'data');
 const address = '127.0.0.1:9333';
 const recording = path.join(data, 'projects', 'assets', 'demo.mp4');
@@ -121,6 +121,67 @@ function pixel(x: number, y: number): [number, number, number] {
   return [shot.stdout[0], shot.stdout[1], shot.stdout[2]];
 }
 
+/** Calls tools of the MCP server, as Claude does. */
+class Claude {
+  private next = 1;
+  private readonly waiting = new Map<number, (reply: unknown) => void>();
+  private readonly server = spawn(mcp, [], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      SCREENFORGE_DATA_DIR: data,
+      SCREENFORGE_CAPTIONS: path.join(work, 'engine'),
+    },
+  });
+
+  constructor() {
+    let rest = '';
+    this.server.stdout.on('data', (bytes: Buffer) => {
+      const lines = (rest + bytes.toString()).split('\n');
+      rest = lines.pop() ?? '';
+      for (const line of lines.filter(Boolean)) {
+        const reply = JSON.parse(line) as { id: number };
+        this.waiting.get(reply.id)?.(reply);
+      }
+    });
+  }
+
+  private ask<T>(method: string, params: object): Promise<T> {
+    const id = this.next++;
+    this.send({ id, method, params });
+    return new Promise((resolve, reject) => {
+      setTimeout(() => reject(new Error(`${method} was not answered`)), 30_000);
+      this.waiting.set(id, (reply) => resolve((reply as { result: T }).result));
+    });
+  }
+
+  private send(message: object): void {
+    this.server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  }
+
+  async start(): Promise<void> {
+    await this.ask('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '1' },
+    });
+    this.send({ method: 'notifications/initialized' });
+  }
+
+  async call<T>(name: string, words: object): Promise<T> {
+    type Reply = { isError?: boolean; content: { text: string }[] };
+    const reply = await this.ask<Reply>('tools/call', { name, arguments: words });
+    if (reply.isError) {
+      throw new Error(reply.content[0].text);
+    }
+    return JSON.parse(reply.content[0].text) as T;
+  }
+
+  stop(): void {
+    this.server.kill();
+  }
+}
+
 const isGreen = ([r, g, b]: number[]) => g > 150 && r < 90 && b < 120;
 
 const clickText = (page: Page, text: string) =>
@@ -188,6 +249,46 @@ async function tryIt(page: Page): Promise<void> {
   );
   await page.until("document.querySelector('video').paused");
   await clickText(page, 'Demo project');
+
+  // ── Claude ───────────────────────────────────────────────────────────────
+  const claude = new Claude();
+  await claude.start();
+  type Read = { revision: string; zooms: unknown[]; name: string };
+  const read = (id: string) => claude.call<Read>('get_project', { id });
+  const zoom = [{ op: 'add_zoom', start: 1, end: 3 }];
+  const seen = await read('demo');
+  await claude.call('edit_project', { id: 'demo', revision: seen.revision, operations: zoom });
+  await page.until("document.body.innerText.includes('Claude edited this project')");
+  check('an edit shows in the open project', true);
+  check('and is saved', (await read('demo')).zooms.length === 1);
+  const stale = await claude
+    .call('edit_project', { id: 'demo', revision: seen.revision, operations: zoom })
+    .then(
+      () => 'it was made',
+      (error: Error) => error.message,
+    );
+  check('one of an earlier version is refused', stale.includes('saved again'), stale);
+  await page.now(
+    `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true }))`,
+  );
+  const undone = await read('demo');
+  check('the person can undo it, which Claude sees at once', undone.zooms.length === 0, undone);
+  await claude.call('edit_project', {
+    id: 'demo',
+    revision: undone.revision,
+    operations: zoom,
+  });
+  await claude.call('undo_edit', { id: 'demo' });
+  check('and so can Claude', (await read('demo')).zooms.length === 0);
+  const other = await read('silent');
+  const named = [{ op: 'rename', name: 'Renamed by Claude' }];
+  await claude.call('edit_project', { id: 'silent', revision: other.revision, operations: named });
+  await page.until("document.body.innerText.includes('Renamed by Claude')");
+  check('a project that is not open is changed in the list', true);
+  const made = await claude.call<{ language: string }>('caption_project', { id: 'demo' });
+  const said = await claude.call<{ lines: { text: string }[] }>('get_transcript', { id: 'demo' });
+  check('Claude can caption it', said.lines[0]?.text === 'Hello there.', [made, said]);
+  claude.stop();
 
   // ── Captions ─────────────────────────────────────────────────────────────
   await page.now(
