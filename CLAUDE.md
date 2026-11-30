@@ -39,7 +39,9 @@ seats (the Cua plugin adds `Cua-Agent` and `Cua-Agent-2`), so use only the seat 
 never the last one seen. Passing in the sandbox is not proof: it has no plugins. Ask the user before
 any capture test on the live session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`) is
 fine. The same goes for the app's window: try it under `scripts/app-sandbox.sh` (an X display with
-no way out), and ask before starting it on the live session.
+no way out), and ask before starting it on the live session. There, use made-up projects
+(`SCREENFORGE_DATA_DIR`) and a workspace that is empty and visible, take no focus, and check that it is
+still visible: nothing is drawn on a hidden one, which looks like a hang.
 
 ## Architecture
 
@@ -82,6 +84,7 @@ In the app:
   and may block.
 - Pages cannot play files from a scheme of the app's own in WebKitGTK. Always build file addresses
   with `createScreenforgeFileUrl`, which uses the media server here and `screenforge://` in Electron.
+- Never mute a video that plays off-screen: WebKitGTK stops it. Use `silence` from `src/lib/silence.ts`.
 - The pages have a content security policy (`tauri.conf.json`): no `eval`, no inline scripts, nothing
   from other hosts.
 - `src/` may check `window.screenforge.renderProject`, which only this app has, to export natively.

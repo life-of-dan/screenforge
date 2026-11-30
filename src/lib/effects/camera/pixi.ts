@@ -1,5 +1,6 @@
 import { invalidatePreview } from '../../pixi/previewInvalidation';
 import { createScreenforgeFileUrl } from '../../screenforge-url';
+import { silence } from '../../silence';
 /**
  * Camera PIP effect — PixiJS implementation.
  *
@@ -100,7 +101,7 @@ function ensurePreviewCameraVideo(path: string | null): HTMLVideoElement | null 
   video.crossOrigin = 'anonymous';
   video.src = createScreenforgeFileUrl(path);
   video.preload = 'auto';
-  video.muted = true;
+  silence(video, true);
   video.playsInline = true;
   // Its frames arrive on their own; the paused preview must draw them.
   video.addEventListener('loadeddata', invalidatePreview);

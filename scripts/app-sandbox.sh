@@ -62,6 +62,20 @@ for _ in $(seq 100); do
   sleep 0.05
 done
 export DISPLAY=:7 GDK_BACKEND=x11 NO_AT_BRIDGE=1
+
+# A sound server that plays into nothing: without one, video stalls now and then in WebKitGTK.
+if command -v pipewire pipewire-pulse wireplumber > /dev/null; then
+  for server in pipewire wireplumber pipewire-pulse; do
+    "$server" > "$HOME/$server.log" 2>&1 &
+    sleep 0.3
+  done
+  for _ in $(seq 50); do
+    [[ ! -S "$XDG_RUNTIME_DIR/pulse/native" ]] || break
+    sleep 0.05
+  done
+  pw-cli create-node adapter '{ factory.name = support.null-audio-sink node.name = nowhere
+    media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }' > /dev/null 2>&1 || true
+fi
 status=0
 "$@" || status=$?
 kill "$screen" 2> /dev/null || true

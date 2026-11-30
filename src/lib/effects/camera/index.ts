@@ -1,4 +1,5 @@
 import { createScreenforgeFileUrl } from '../../screenforge-url';
+import { silence } from '../../silence';
 import type { RecordingResult, ProjectCameraSettings } from '../../../types';
 import type { ZoomClip } from '../../../types/timeline';
 import { useStore } from '../../../store';
@@ -82,7 +83,7 @@ function ensurePreviewCameraVideo(path: string | null): HTMLVideoElement | null 
   video.crossOrigin = 'anonymous';
   video.src = createScreenforgeFileUrl(path);
   video.preload = 'auto';
-  video.muted = true;
+  silence(video, true);
   video.playsInline = true;
   video.load();
   previewCameraVideo = video;

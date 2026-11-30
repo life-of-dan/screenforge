@@ -1,3 +1,4 @@
+import { silence } from 'src/lib/silence';
 import { createScreenforgeFileUrl } from 'src/lib/screenforge-url';
 import { Timeline } from '@xzdarcy/react-timeline-editor';
 import type { TimelineState } from '@xzdarcy/react-timeline-editor';
@@ -945,7 +946,7 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
       const audioLayerHidden = useStore.getState().hiddenLayers.audio;
 
       setIsGapPlayback(!hasVideo);
-      video.muted = !hasAudio || audioLayerHidden;
+      silence(video, !hasAudio || audioLayerHidden);
       video.playbackRate = speed;
 
       const syncEpsilon = shouldPlay ? PLAYING_SYNC_EPSILON : PAUSED_SYNC_EPSILON;

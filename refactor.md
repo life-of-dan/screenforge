@@ -30,7 +30,7 @@ records. They share their pages, their projects and their settings.
 | `hypr` | Monitors, windows in stacking order, pointer tracker. Reads Hyprland's IPC only | 12 |
 | `render` | Draws frames and exports video. No window, no display connection | 28 + 6 real exports |
 | `captions` | Speech to words on the GPU, in a process of its own | 17 |
-| `app` | The Tauri app: the pages in a webview, and all they ask for | 23 + 17 checks of the running app |
+| `app` | The Tauri app: the pages in a webview, and all they ask for | 23 + 19 checks of the running app |
 | `mcp` | `screenforge-mcp`: ten tools over stdio, on the official SDK | 10 |
 
 ### The app
@@ -48,11 +48,34 @@ recording, GIF and WebM exports, copying a picture to the clipboard, sharing and
 account, onboarding, installing FFmpeg, updating itself (the package manager does).
 
 **Checked** with `bun run test:app`: the real program in WebKitGTK on a virtual display that cannot
-reach the session, clicked and read through WebKit's inspector. Not yet run on a real session.
+reach the session, clicked and read through WebKit's inspector. It fails on any error in a page.
 
-Measured there, from a release build: first paint after about 1 s, and 520 MB in three processes
-(proportional) with a 1080p project's editor open. Not compared with Electron, and on a display
-without GPU drawing.
+**On the real session** (Hyprland 0.57.2, NVIDIA 620.70, Wayland, default settings, 2026-11-30), with
+made-up projects:
+
+| | |
+|---|---|
+| Starts | About 50 with the window visible: none hung, and no error from Hyprland |
+| Ready after being launched | 0.58 s |
+| Editor, idle or exporting | 62 frames a second, worst gap 17 ms. The monitor runs at 144 Hz; WebKit draws at 60 |
+| Preview of 1080p60 | 60 frames a second, in time, nothing dropped |
+| Preview of 4K60 | 30 frames a second, in time: the upload to WebGL is the limit. "Preview" below removes it |
+| Captions, 22 s of speech | 10.6 s with the model's download and the first run's shaders, then 0.5 s |
+| Export | 22 s of 1080p60 in 5.5 s; 15 s of 4K60 in 13.5 s |
+| Memory, 4K project open | 166 MB, and 950 MB in the page's process |
+| Hidden and shown again, or started hidden | Draws at full rate at once |
+
+Not tried: other monitors' scales, the file dialogs and a real mouse in the window, other GPUs.
+
+It found two faults of WebKitGTK that the virtual display's checks had missed, both worked around and
+now tested for:
+
+- It stops a muted video it thinks no one can see. The editor's is never seen: it is drawn through
+  WebGL. Clips with their sound off did not play, and reaching one froze the preview. Their volume is
+  turned down instead (`src/lib/silence.ts`).
+- Now and then it stops the first video after a cold start with everything buffered, about one time in
+  six in the virtual display and never seen on the session. Pausing and playing again sets it going,
+  which `crates/app/bridge/player.ts` does.
 
 ### Captions
 
@@ -138,9 +161,10 @@ effects, click effects other than ripple, click sounds.
 refuses to encode H.264, HEVC and AV1, so today's export cannot run there. One 1080p frame takes
 9.5 ms to upload to WebGL, which leaves nothing for 4K. There is no WebGPU.
 
-**The webview needs a closer look before it ships.** With default settings one of two test runs hung
-and the other was fine; with `__NV_DISABLE_EXPLICIT_SYNC=1` both were fine; with
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` both hung. The cause is not known. Few runs, one machine.
+**The webview hung in the spike and has not since.** Then, with default settings, one of two runs
+hung; with `WEBKIT_DISABLE_DMABUF_RENDERER=1` both did. The app has not hung in about 50 starts. The
+cause was never found: a run with the window on a hidden workspace looks the same from outside, as
+nothing is drawn until it is shown, but whether that was it cannot be told any more.
 
 **Recordings reach the pages over HTTP on the loopback interface.** WebKitGTK 2.54 refuses to play
 video from any scheme of the app's own, ranges or not; it plays from HTTP and from blobs, and a blob
@@ -196,21 +220,19 @@ An export has three: decode, draw, encode. Each may be four frames ahead of the 
 
 ## Next
 
-1. **The app on a real session**, with the checks below.
-2. **Recording on Hyprland**: `zwlr_screencopy` to the GPU to NVENC, the pointer tracker, and clicks,
+1. **Recording on Hyprland**: `zwlr_screencopy` to the GPU to NVENC, the pointer tracker, and clicks,
    scrolls and keys from evdev, which the Electron app could not see on Wayland at all.
-3. **The rest of the effects**, in the order the refusals name them above, then GIF and WebM.
-4. **Preview** drawn by `render` under the webview.
-5. **Live MCP**: edits appear in the open editor, and Claude can caption a project.
-6. **What is left of the app**: joining recordings, clipboard pictures, onboarding, sharing.
-7. **Electron removed**, once the above match it, and its package replaced by the Rust app's. macOS
+2. **The rest of the effects**, in the order the refusals name them above, then GIF and WebM.
+3. **Preview** drawn by `render` under the webview.
+4. **Live MCP**: edits appear in the open editor, and Claude can caption a project.
+5. **What is left of the app**: joining recordings, clipboard pictures, onboarding, sharing.
+6. **Electron removed**, once the above match it, and its package replaced by the Rust app's. macOS
    and Windows still run on it, and no Rust has been tried there.
 
 ### Needs the real session
 
 To be asked for each time, with work saved first:
 
-- The app window in WebKitGTK on Wayland and NVIDIA, and the hang above.
 - Recording a screen and a window, and the pointer's accuracy across three monitors.
 - Reading clicks and keys from `/dev/input`.
 
@@ -228,6 +250,7 @@ To be asked for each time, with work saved first:
 - `captions`: transcription on the GPU. FFmpeg became a crate of its own, `media`.
 - `app`: the editor in Tauri, with `scripts/app-sandbox.sh` to try it in and tests that drive it.
 - `render`: motion clips, which every new recording has one of, and captions.
+- The app on the real session, and the two faults of WebKitGTK that showed there.
 
 ## Found on the way
 

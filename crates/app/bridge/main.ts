@@ -9,6 +9,7 @@ import type {
   StoredProjectLike,
 } from 'src/types';
 import { call } from './ipc';
+import { watchPlayers } from './player';
 
 // Runs before the app's own code and gives it `window.screenforge`, as Electron's preload does.
 
@@ -53,6 +54,8 @@ const consumeWhatsNewOnLaunch: ScreenforgeAPI['consumeWhatsNewOnLaunch'] = async
   }
   return { show, sinceVersion, currentVersion };
 };
+
+watchPlayers();
 
 window.screenforge = {
   ...screenforgeBridge,

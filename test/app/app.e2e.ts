@@ -57,6 +57,13 @@ function prepare(): void {
     },
   };
   fs.writeFileSync(path.join(data, 'projects', 'demo.json'), JSON.stringify(project));
+  const silent = {
+    ...project,
+    id: 'silent',
+    name: 'Silent project',
+    mediaSegments: [{ ...project.mediaSegments[0], audioEnabled: false }],
+  };
+  fs.writeFileSync(path.join(data, 'projects', 'silent.json'), JSON.stringify(silent));
   fs.writeFileSync(
     path.join(data, 'settings.json'),
     '{"language":"en","lastSeenVersion":"99.0.0"}',
@@ -166,6 +173,22 @@ async function tryIt(page: Page): Promise<void> {
     "document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))",
   );
 
+  // WebKitGTK stops muted videos that it thinks no one can see.
+  await clickText(page, 'Silent project');
+  await page.until("document.querySelector('video')?.readyState >= 2");
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const from = await page.now<number>("document.querySelector('video').currentTime");
+  await page.now(
+    "document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))",
+  );
+  await page.until(`document.querySelector('video').currentTime >= ${from + 1}`, 10);
+  check('a clip with its sound off plays', true);
+  await page.now(
+    "document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))",
+  );
+  await page.until("document.querySelector('video').paused");
+  await clickText(page, 'Demo project');
+
   // ── Captions ─────────────────────────────────────────────────────────────
   await page.now(
     `(() => { window.__heard = [];
@@ -194,7 +217,7 @@ async function tryIt(page: Page): Promise<void> {
   });
   const ask = (project: string) =>
     page.run<{ outputPath: string }>(
-      `window.screenforge.getProjects().then(([project]) => window.screenforge.renderProject(
+      `window.screenforge.getProjects().then((all) => all.find((one) => one.id === 'demo')).then((project) => window.screenforge.renderProject(
          { ...${request}, project: ${project} }))`,
       120,
     );
@@ -220,7 +243,7 @@ async function tryIt(page: Page): Promise<void> {
 
   // ── Saving ───────────────────────────────────────────────────────────────
   const saved = await page.run<{ result: { filePath: string } }>(
-    `window.screenforge.getProjects().then(([project]) =>
+    `window.screenforge.getProjects().then((all) => all.find((one) => one.id === 'demo')).then((project) =>
        window.screenforge.saveProject({ ...project, id: 'copy', name: 'A copy' }))`,
   );
   check('a project is saved with its own recording', fs.existsSync(saved.result.filePath));
@@ -237,9 +260,14 @@ async function tryIt(page: Page): Promise<void> {
 prepare();
 const app = start();
 let failed = false;
+let page: Page | null = null;
 try {
-  const page = await Page.open(address);
+  page = await Page.open(address);
   await tryIt(page);
+
+  const log = fs.readFileSync(path.join(data, 'logs', 'screenforge.log'), 'utf8');
+  const errors = log.split('\n').filter((line) => line.includes('renderer.'));
+  check('no page had an error', errors.length === 0, errors.slice(0, 2));
 
   const second = start();
   const code = await new Promise((resolve) => {
@@ -252,6 +280,10 @@ try {
 } catch (error) {
   failed = true;
   console.error(`FAILED: ${(error as Error).message}`);
+  const state = `JSON.stringify([...document.querySelectorAll('video')].map((v) =>
+    [v.currentTime, v.paused, v.seeking, v.readyState, v.volume, v.error?.message]))
+    + ' ' + document.body.innerText.slice(0, 200).replaceAll('\\n', ' / ')`;
+  console.error(await page?.now<string>(state).catch(() => 'the page does not answer'));
   console.error(fs.readFileSync(path.join(data, 'logs', 'screenforge.log'), 'utf8'));
 }
 app.kill();
