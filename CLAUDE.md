@@ -18,6 +18,7 @@ bun run package            # Package the app
 bun run test:rust          # Rust tests (cargo test --workspace)
 bun run lint:rust          # Clippy, warnings as errors
 bun run build:mcp          # The MCP server: target/release/screenforge-mcp
+bun run build:export       # Command line export: target/release/screenforge-export
 ```
 
 Always run `bun run lint` and `bun run format` after writing TypeScript, and `cargo fmt --all` and
@@ -47,6 +48,7 @@ halves below are live.
 |---|---|
 | `core` | Project model, timeline edits, on-disk library, thread placement. No screen, GPU or window |
 | `hypr` | Hyprland's monitors, windows (by stacking order) and pointer. Reads its IPC socket only |
+| `render` | Draws and exports on the GPU (wgpu, FFmpeg's hardware codecs). Opens no window or display |
 | `mcp` | `screenforge-mcp`, the MCP server Claude edits projects with |
 
 - Every edit goes through `screenforge_core::apply_edits`: all operations or none. Add an operation
@@ -56,6 +58,10 @@ halves below are live.
 - Threads start through `screenforge_core::threads::spawn` with a `Role`, which places them on
   fast or efficiency cores. Bulk work uses `threads::bulk_pool()`.
 - In `mcp`, standard output carries the protocol: never print to it.
+- `render` ports the math in `src/lib/effects/` and must match it. An effect it cannot draw belongs
+  in `scene::not_supported`, so an export refuses it by name instead of leaving it out.
+- `Scene::frame` builds on the frame before it: ask for frames in order.
+- Real export tests skip without a GPU; `SCREENFORGE_REQUIRE_GPU=1` makes that a failure.
 - Times are seconds. Timeline time and recording time differ once there are cuts or speed changes;
   convert with `MediaSegment::source_at`.
 
