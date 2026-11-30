@@ -5,25 +5,20 @@
 
 use std::sync::Arc;
 
-use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight,
-    Wrap, fontdb,
-};
 use screenforge_core::project::Project;
 use serde_json::Value;
 
+use crate::ink::Bitmap;
 use crate::layout::Rect;
 use crate::scene::color;
+use crate::text::{Face, Pen, width};
 
 /// A line's letters and the pill behind them, in canvas pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
     pub x: i32,
     pub y: i32,
-    pub width: u32,
-    pub height: u32,
-    /// Premultiplied RGBA.
-    pub pixels: Vec<u8>,
+    pub letters: Bitmap,
     pub pill: Option<Pill>,
     /// From where to where each word is, within the picture.
     pub words: Vec<(f64, f64)>,
@@ -51,10 +46,8 @@ struct Line {
 }
 
 struct Look {
-    family: String,
+    face: Face,
     scale: f64,
-    bold: bool,
-    italic: bool,
     text: [f32; 3],
     highlight: [f32; 3],
     opacity: f32,
@@ -69,12 +62,6 @@ pub struct Captions {
     content: Rect,
     pen: Option<Pen>,
     drawn: Option<(usize, Arc<Picture>)>,
-}
-
-/// The machine's fonts. Finding them takes a moment, so it waits for the first line.
-struct Pen {
-    fonts: FontSystem,
-    cache: SwashCache,
 }
 
 impl Captions {
@@ -99,10 +86,12 @@ impl Captions {
         Some(Self {
             lines,
             look: Look {
-                family: text("fontFamily", "system-ui"),
+                face: Face {
+                    family: text("fontFamily", "system-ui"),
+                    weight: if settings["bold"] != false { 600 } else { 400 },
+                    italic: settings["italic"] == true,
+                },
                 scale: number("fontScale", 1.0),
-                bold: settings["bold"] != false,
-                italic: settings["italic"] == true,
                 text: color(&text("textColor", "#ffffff")),
                 highlight: color(&text("highlightColor", "#ffffff")),
                 opacity: (number("textOpacity", 100.0) / 100.0) as f32,
@@ -132,7 +121,7 @@ impl Captions {
             Some((drawn, picture)) if *drawn == index => Arc::clone(picture),
             _ => {
                 let pen = self.pen.get_or_insert_with(Pen::new);
-                let picture = Arc::new(pen.draw(&self.lines[index], &self.look, self.content));
+                let picture = Arc::new(draw(pen, &self.lines[index], &self.look, self.content));
                 self.drawn = Some((index, Arc::clone(&picture)));
                 picture
             }
@@ -191,229 +180,83 @@ const MARGIN: i32 = 8;
 /// Far more than any screen is wide, and within every GPU's limit.
 const WIDEST: i32 = 8192;
 
-impl Pen {
-    fn new() -> Self {
-        let mut fonts = FontSystem::new();
-        // The desktop's own font, which is what the editor's pages draw `system-ui` with.
-        let found = std::process::Command::new("fc-match")
-            .args(["-f", "%{family[0]}", "system-ui"])
-            .output();
-        if let Ok(found) = found
-            && let Ok(name) = String::from_utf8(found.stdout)
-            && !name.is_empty()
-        {
-            fonts.db_mut().set_sans_serif_family(name);
-        }
-        Self {
-            fonts,
-            cache: SwashCache::new(),
-        }
-    }
+fn draw(pen: &mut Pen, line: &Line, look: &Look, content: Rect) -> Picture {
+    let size = ((content.height * 0.045).clamp(22.0, 64.0) * look.scale).round();
+    let (pad_x, pad_y) = ((size * 0.8).round(), (size * 0.45).round());
+    let bottom = (content.height * 0.07).round();
 
-    fn draw(&mut self, line: &Line, look: &Look, content: Rect) -> Picture {
-        let size = ((content.height * 0.045).clamp(22.0, 64.0) * look.scale).round();
-        let (pad_x, pad_y) = ((size * 0.8).round(), (size * 0.45).round());
-        let bottom = (content.height * 0.07).round();
-
-        let last = line.words.len() - 1;
-        let shaped: Vec<_> = line
-            .words
-            .iter()
-            .enumerate()
-            .map(|(index, (word, _, _))| {
-                // All but the last carry the space after them.
-                let word = if index == last {
-                    word.clone()
-                } else {
-                    format!("{word} ")
-                };
-                self.shape(&word, look, size as f32)
-            })
-            .collect();
-        let widths: Vec<f64> = shaped.iter().map(width).collect();
-        let total: f64 = widths.iter().sum();
-
-        let box_w = total + pad_x * 2.0;
-        let box_h = (size * 1.4).round() + pad_y * 2.0;
-        let box_x = content.x + (content.width - box_w) / 2.0;
-        let box_y = content.y
-            + match look.position.as_str() {
-                "top" => bottom,
-                "center" => (content.height - box_h) / 2.0,
-                _ => content.height - box_h - bottom,
+    let last = line.words.len() - 1;
+    let shaped: Vec<_> = line
+        .words
+        .iter()
+        .enumerate()
+        .map(|(index, (word, _, _))| {
+            // All but the last carry the space after them.
+            let word = if index == last {
+                word.clone()
+            } else {
+                format!("{word} ")
             };
+            pen.shape(&word, &look.face, size as f32)
+        })
+        .collect();
+    let widths: Vec<f64> = shaped.iter().map(width).collect();
+    let total: f64 = widths.iter().sum();
 
-        // The editor centers a box as tall as these letters, so the baseline follows from them.
-        let (ascent, descent) = self.reach(look, size as f32);
-        let baseline = box_y + box_h / 2.0 + (ascent - descent) / 2.0;
-        let left = box_x + pad_x;
-        let (x, y) = (
-            left.floor() as i32 - MARGIN,
-            (baseline - size * 1.2).floor() as i32,
-        );
-        let (width, height) = (
-            (total.ceil() as i32 + 2 * MARGIN + 1).min(WIDEST),
-            (size * 1.8).ceil() as i32,
-        );
-        let mut picture = Picture {
-            x,
-            y,
-            width: width as u32,
-            height: height as u32,
-            pixels: vec![0; (width * height * 4) as usize],
-            pill: look.pill.map(|([r, g, b], alpha, radius)| Pill {
-                area: Rect {
-                    x: box_x,
-                    y: box_y,
-                    width: box_w,
-                    height: box_h,
-                },
-                radius: radius.min(box_h / 2.0),
-                color: [r * alpha, g * alpha, b * alpha, alpha],
-            }),
-            words: Vec::with_capacity(shaped.len()),
+    let box_w = total + pad_x * 2.0;
+    let box_h = (size * 1.4).round() + pad_y * 2.0;
+    let box_x = content.x + (content.width - box_w) / 2.0;
+    let box_y = content.y
+        + match look.position.as_str() {
+            "top" => bottom,
+            "center" => (content.height - box_h) / 2.0,
+            _ => content.height - box_h - bottom,
         };
-        let mut at = left - f64::from(x);
-        for (buffer, word_width) in shaped.iter().zip(&widths) {
-            let pen = (at as f32, (baseline - f64::from(y)) as f32);
-            self.ink(buffer, pen, &mut picture);
-            picture.words.push((at, at + word_width));
-            at += word_width;
-        }
-        // The first and last word keep what reaches out of them.
-        if let Some(first) = picture.words.first_mut() {
-            first.0 = 0.0;
-        }
-        if let Some(last) = picture.words.last_mut() {
-            last.1 = f64::from(picture.width);
-        }
-        picture
-    }
 
-    fn shape(&mut self, text: &str, look: &Look, size: f32) -> Buffer {
-        let family = match look.family.as_str() {
-            "monospace" | "ui-monospace" => Family::Monospace,
-            "serif" | "ui-serif" => Family::Serif,
-            "system-ui" | "ui-sans-serif" | "sans-serif" => Family::SansSerif,
-            name => Family::Name(name),
-        };
-        let weight = if look.bold {
-            Weight(600)
-        } else {
-            Weight::NORMAL
-        };
-        let style = if look.italic {
-            Style::Italic
-        } else {
-            Style::Normal
-        };
-        // The closest the machine has, as CSS picks it. Shaping by itself would sooner change the
-        // font than its weight.
-        let found = self.fonts.db().query(&fontdb::Query {
-            families: &[family, Family::SansSerif],
-            weight,
-            stretch: fontdb::Stretch::Normal,
-            style,
-        });
-        let face = found.and_then(|id| self.fonts.db().face(id)).cloned();
-        let Some((face, name)) = face.and_then(|face| {
-            let name = face.families.first()?.0.clone();
-            Some((face, name))
-        }) else {
-            return self.shape_with(text, &Attrs::new().weight(weight).style(style), size);
-        };
-        let closest = Attrs::new()
-            .family(Family::Name(&name))
-            .stretch(face.stretch)
-            .style(face.style);
-        // A variable font lists one weight and has them all.
-        let wanted = self.shape_with(text, &closest.clone().weight(weight), size);
-        let same = wanted
-            .layout_runs()
-            .flat_map(|run| run.glyphs)
-            .next()
-            .and_then(|glyph| self.fonts.db().face(glyph.font_id))
-            .is_some_and(|used| used.families.iter().any(|(used, _)| *used == name));
-        if same {
-            return wanted;
-        }
-        self.shape_with(text, &closest.weight(face.weight), size)
+    // The editor centers a box as tall as these letters, so the baseline follows from them.
+    let (ascent, descent) = pen.reach(&look.face, size as f32);
+    let baseline = box_y + box_h / 2.0 + (ascent - descent) / 2.0;
+    let left = box_x + pad_x;
+    let (x, y) = (
+        left.floor() as i32 - MARGIN,
+        (baseline - size * 1.2).floor() as i32,
+    );
+    let (width, height) = (
+        (total.ceil() as i32 + 2 * MARGIN + 1).min(WIDEST),
+        (size * 1.8).ceil() as i32,
+    );
+    let mut picture = Picture {
+        x,
+        y,
+        letters: Bitmap::new(width as u32, height as u32),
+        pill: look.pill.map(|([r, g, b], alpha, radius)| Pill {
+            area: Rect {
+                x: box_x,
+                y: box_y,
+                width: box_w,
+                height: box_h,
+            },
+            radius: radius.min(box_h / 2.0),
+            color: [r * alpha, g * alpha, b * alpha, alpha],
+        }),
+        words: Vec::with_capacity(shaped.len()),
+    };
+    let mut at = left - f64::from(x);
+    for (buffer, word_width) in shaped.iter().zip(&widths) {
+        let start = (at as f32, (baseline - f64::from(y)) as f32);
+        // White, to be colored by word.
+        pen.ink(buffer, start, [1.0; 4], &mut picture.letters);
+        picture.words.push((at, at + word_width));
+        at += word_width;
     }
-
-    fn shape_with(&mut self, text: &str, attrs: &Attrs, size: f32) -> Buffer {
-        let size = size.max(1.0);
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size));
-        buffer.set_wrap(Wrap::None);
-        buffer.set_size(None, None);
-        buffer.set_text(text, attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
-        buffer
+    // The first and last word keep what reaches out of them.
+    if let Some(first) = picture.words.first_mut() {
+        first.0 = 0.0;
     }
-
-    /// How far a font's letters reach over and under the baseline, as Pixi measures it.
-    fn reach(&mut self, look: &Look, size: f32) -> (f64, f64) {
-        let buffer = self.shape("|ÉqÅM", look, size);
-        let (mut up, mut down) = (0, 0);
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
-                let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
-                if let Some(image) = self.cache.get_image(&mut self.fonts, key) {
-                    up = up.max(image.placement.top);
-                    down = down.max(image.placement.height as i32 - image.placement.top);
-                }
-            }
-        }
-        (f64::from(up), f64::from(down))
+    if let Some(last) = picture.words.last_mut() {
+        last.1 = f64::from(picture.letters.width);
     }
-
-    /// Draws shaped text with its baseline starting at `pen`.
-    fn ink(&mut self, buffer: &Buffer, pen: (f32, f32), picture: &mut Picture) {
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
-                let physical = glyph.physical(pen, 1.0);
-                let Some(image) = self.cache.get_image(&mut self.fonts, physical.cache_key) else {
-                    continue;
-                };
-                let place = image.placement;
-                let (left, top) = (physical.x + place.left, physical.y - place.top);
-                let channels = match image.content {
-                    SwashContent::Mask => 1,
-                    _ => 4,
-                };
-                for (index, texel) in image.data.chunks_exact(channels).enumerate() {
-                    let index = index as i32;
-                    let x = left + index % place.width as i32;
-                    let y = top + index / place.width as i32;
-                    if x < 0 || y < 0 || x >= picture.width as i32 || y >= picture.height as i32 {
-                        continue;
-                    }
-                    // White, to be colored by word. Emoji come with colors of their own.
-                    let over = match texel {
-                        [alpha] => [*alpha; 4],
-                        [r, g, b, alpha] => {
-                            let times =
-                                |value: &u8| (u16::from(*value) * u16::from(*alpha) / 255) as u8;
-                            [times(r), times(g), times(b), *alpha]
-                        }
-                        _ => continue,
-                    };
-                    let at = ((y * picture.width as i32 + x) * 4) as usize;
-                    for (under, over_value) in picture.pixels[at..at + 4].iter_mut().zip(over) {
-                        let left = u16::from(*under) * u16::from(255 - over[3]) / 255;
-                        *under = (u16::from(over_value) + left).min(255) as u8;
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn width(buffer: &Buffer) -> f64 {
-    buffer
-        .layout_runs()
-        .flat_map(|run| run.glyphs)
-        .map(|glyph| f64::from(glyph.w))
-        .sum()
+    picture
 }
 
 #[cfg(test)]
@@ -494,16 +337,16 @@ mod tests {
     fn letters_are_drawn_inside_the_pill_and_words_share_them_out() {
         let mut captions = captions(json!({})).unwrap();
         let picture = captions.at(1.0).unwrap().picture;
-        if picture.pixels.iter().all(|byte| *byte == 0) {
+        if picture.letters.pixels.iter().all(|byte| *byte == 0) {
             // A machine without fonts has nothing to draw with.
             eprintln!("SKIPPED: no fonts");
             return;
         }
         let pill = picture.pill.unwrap().area;
-        for (index, pixel) in picture.pixels.as_chunks::<4>().0.iter().enumerate() {
+        for (index, pixel) in picture.letters.pixels.as_chunks::<4>().0.iter().enumerate() {
             if pixel[3] > 0 {
-                let x = f64::from(picture.x) + (index as u32 % picture.width) as f64;
-                let y = f64::from(picture.y) + (index as u32 / picture.width) as f64;
+                let x = f64::from(picture.x) + (index as u32 % picture.letters.width) as f64;
+                let y = f64::from(picture.y) + (index as u32 / picture.letters.width) as f64;
                 assert!(
                     x > pill.x && x < pill.x + pill.width,
                     "{x} is out of {pill:?}"
@@ -517,6 +360,6 @@ mod tests {
         }
         assert_eq!(picture.words[0].0, 0.0);
         assert_eq!(picture.words[0].1, picture.words[1].0);
-        assert_eq!(picture.words[1].1, f64::from(picture.width));
+        assert_eq!(picture.words[1].1, f64::from(picture.letters.width));
     }
 }

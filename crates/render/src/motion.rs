@@ -16,7 +16,7 @@ pub fn smoother_step(t: f64) -> f64 {
     c * c * c * (c * (c * 6.0 - 15.0) + 10.0)
 }
 
-fn ease_in_out(t: f64) -> f64 {
+pub fn ease_in_out(t: f64) -> f64 {
     let c = clamp(t, 0.0, 1.0);
     if c < 0.5 {
         2.0 * c * c
@@ -72,7 +72,7 @@ impl Spring {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Pointer {
     #[default]
     Default,
@@ -228,6 +228,11 @@ impl Track {
             y: curve(before.y, a.y, b.y, after.y),
             shape: a.shape,
         })
+    }
+
+    /// When buttons went down, and up again.
+    pub fn presses(&self) -> &[(f64, bool)] {
+        &self.presses
     }
 
     pub fn pressed(&self, t: f64) -> bool {
@@ -615,6 +620,7 @@ pub struct CursorState {
     /// The shape fading out, and how far the fade has come.
     pub fading: Option<(Pointer, f64)>,
     pub visible: bool,
+    pub pressed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -698,6 +704,7 @@ impl Cursor {
                 (progress < 1.0).then_some((shape, progress.max(0.0)))
             }),
             visible,
+            pressed,
         })
     }
 

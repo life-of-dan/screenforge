@@ -79,6 +79,9 @@ fn background(point: vec2f) -> vec3f {
         }
         return color;
     }
+    if look.canvas.w > 2.5 {
+        return textureSampleLevel(wallpaper, smooth_sampler, point / look.canvas.xy, 0.0).rgb * 0.7;
+    }
     let size = vec2f(textureDimensions(wallpaper));
     let cover = max(look.canvas.x / size.x, look.canvas.y / size.y);
     let uv = (point - look.canvas.xy * 0.5) / (size * cover) + 0.5;
@@ -155,6 +158,21 @@ fn compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
         color = mix(color, video(content.xy, right, down), cover * opacity);
     }
     return vec4f(color, 1.0);
+}
+
+// All of the recording, small, to be blurred for the background.
+@fragment
+fn backdrop(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    // Where this pixel of the small one is on the canvas, and how much of it.
+    let step = 4.0 / look.canvas.xy;
+    let uv = at.xy * step;
+    var sum = vec3f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            sum += video_at(uv + (vec2f(f32(x), f32(y)) - 1.5) * 0.25 * step);
+        }
+    }
+    return vec4f(sum / 16.0, 1.0);
 }
 
 // ── Cursor and click rings ───────────────────────────────────────────────
@@ -290,6 +308,108 @@ fn label_pixel(in: LabelPixel) -> @location(0) vec4f {
     return in.color * clamp(0.5 - edge, 0.0, 1.0);
 }
 
+// ── Layers ───────────────────────────────────────────────────────────────
+
+struct LayerUniform {
+    canvas: vec4f,           // width, height, opacity
+    motion: array<vec4f, 3>, // rows of where motion puts a canvas point
+    place: array<vec4f, 2>,  // rows of where a pixel of the picture is on the canvas
+    size: vec4f,             // the picture's
+}
+
+struct LayerPixel {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> layer_: LayerUniform;
+@group(0) @binding(1) var layer_sampler: sampler;
+@group(0) @binding(2) var layer_picture: texture_2d<f32>;
+
+@vertex
+fn layer(@builtin(vertex_index) index: u32) -> LayerPixel {
+    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+    let p = vec3f(corner * layer_.size.xy, 1.0);
+    let at = vec2f(dot(layer_.place[0].xyz, p), dot(layer_.place[1].xyz, p));
+    var out: LayerPixel;
+    out.position = placed_at(at, layer_.canvas, layer_.motion);
+    out.uv = corner;
+    return out;
+}
+
+@fragment
+fn layer_pixel(in: LayerPixel) -> @location(0) vec4f {
+    return textureSample(layer_picture, layer_sampler, in.uv) * layer_.canvas.z;
+}
+
+// ── The camera ───────────────────────────────────────────────────────────
+
+struct Webcam {
+    area: vec4f,   // x, y, width, height on the canvas
+    crop: vec4f,   // u, v, width, height of the camera's picture
+    shadow: vec4f, // sigma, offset, opacity, corner radius
+    look: vec4f,   // 1 when mirrored, blur's sigma, camera pixels to a canvas pixel
+    yuv: array<vec4f, 3>,
+    yuv_offset: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> cam: Webcam;
+@group(0) @binding(1) var cam_sampler: sampler;
+@group(0) @binding(2) var cam_luma: texture_2d<f32>;
+@group(0) @binding(3) var cam_chroma: texture_2d<f32>;
+
+fn cam_at(at: vec2f) -> vec3f {
+    var inside = clamp((at - cam.area.xy) / cam.area.zw, vec2f(0.0), vec2f(1.0));
+    if cam.look.x > 0.5 {
+        inside.x = 1.0 - inside.x;
+    }
+    let uv = cam.crop.xy + inside * cam.crop.zw;
+    let yuv = vec3f(
+        textureSampleLevel(cam_luma, cam_sampler, uv, 0.0).r,
+        textureSampleLevel(cam_chroma, cam_sampler, uv, 0.0).rg,
+    ) - cam.yuv_offset.xyz;
+    return clamp(
+        vec3f(dot(cam.yuv[0].xyz, yuv), dot(cam.yuv[1].xyz, yuv), dot(cam.yuv[2].xyz, yuv)),
+        vec3f(0.0),
+        vec3f(1.0),
+    );
+}
+
+@fragment
+fn webcam(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    var dark = 0.0;
+    if cam.shadow.z > 0.0 {
+        let box = cam.area + vec4f(0.0, cam.shadow.y, 0.0, 0.0);
+        dark = clamp(shadow(at.xy, box, max(cam.shadow.x, 0.01), cam.shadow.w), 0.0, 1.0) * cam.shadow.z;
+    }
+    let cover = clamp(0.5 - rounded(at.xy, cam.area, cam.shadow.w), 0.0, 1.0);
+    var color = vec3f(0.0);
+    if cover > 0.0 {
+        // Over what one canvas pixel covers, or what a blur does.
+        let sigma = max(cam.look.y, 0.0);
+        var taps = i32(clamp(ceil(cam.look.z), 1.0, 4.0));
+        var spread = 1.0;
+        if sigma > 0.1 {
+            taps = 13;
+            spread = sigma * 6.0;
+        }
+        var weights = 0.0;
+        for (var y = 0; y < taps; y++) {
+            for (var x = 0; x < taps; x++) {
+                let offset = ((vec2f(f32(x), f32(y)) + 0.5) / f32(taps) - 0.5) * spread;
+                var weight = 1.0;
+                if sigma > 0.1 {
+                    weight = exp(-dot(offset, offset) / (2.0 * sigma * sigma));
+                }
+                color += cam_at(at.xy + offset) * weight;
+                weights += weight;
+            }
+        }
+        color /= weights;
+    }
+    return vec4f(color * cover, cover + dark * (1.0 - cover));
+}
+
 // ── Passes over the whole picture ────────────────────────────────────────
 
 struct Pass {
@@ -318,6 +438,49 @@ fn blur(@builtin(position) at: vec4f) -> @location(0) vec4f {
         weights += weight;
     }
     return vec4f(sum / weights, 1.0);
+}
+
+// ── Around the cursor: the lens and the spotlight ────────────────────────
+
+struct Around {
+    lens: vec4f,   // x, y, radius, zoom
+    spot: vec4f,   // x, y, radius, opacity
+    canvas: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> about: Around;
+
+@fragment
+fn around(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    var color = pixel(vec2i(at.xy));
+    if about.lens.z > 0.0 {
+        let away = at.xy - about.lens.xy;
+        let inside = length(away) / about.lens.z;
+        if inside < 1.0 {
+            // Between the pixels, which it spreads apart.
+            let there = about.lens.xy + away / about.lens.w - 0.5;
+            let base = vec2i(floor(there));
+            let part = fract(there);
+            let top = mix(pixel(base), pixel(base + vec2i(1, 0)), part.x);
+            let bottom = mix(pixel(base + vec2i(0, 1)), pixel(base + vec2i(1, 1)), part.x);
+            let soft = 1.0 - clamp((inside - 0.95) / 0.05, 0.0, 1.0);
+            color = mix(color, mix(top, bottom, part.y), soft);
+        }
+    }
+    if about.spot.z > 0.0 {
+        let r = about.spot.z;
+        let far = clamp((length(at.xy - about.spot.xy) - r * 0.7) / (r * 1.9), 0.0, 1.0);
+        var dim = 0.0;
+        if far < 0.3 {
+            dim = mix(0.0, 0.16, far / 0.3);
+        } else if far < 0.65 {
+            dim = mix(0.16, 0.38, (far - 0.3) / 0.35);
+        } else {
+            dim = mix(0.38, 0.5, (far - 0.65) / 0.35);
+        }
+        color = mix(color, vec3f(6.0, 6.0, 10.0) / 255.0, dim * about.spot.w);
+    }
+    return vec4f(color, 1.0);
 }
 
 @fragment

@@ -98,16 +98,17 @@ fn main() -> Result<()> {
                 pointer.press(ButtonState::Pressed)?;
                 for step in 1..=10 {
                     let along = |from: u32, to: u32| {
-                        (f64::from(from) + (f64::from(to) - f64::from(from)) * f64::from(step) / 10.0)
+                        (f64::from(from)
+                            + (f64::from(to) - f64::from(from)) * f64::from(step) / 10.0)
                             as u32
                     };
                     pointer.move_to(along(x, to_x), along(y, to_y))?;
                 }
                 pointer.press(ButtonState::Released)?;
             }
-            "wait" => std::thread::sleep(std::time::Duration::from_millis(
-                number(&mut words)?.into(),
-            )),
+            "wait" => {
+                std::thread::sleep(std::time::Duration::from_millis(number(&mut words)?.into()))
+            }
             other => bail!("{other} is not something to do"),
         }
     }

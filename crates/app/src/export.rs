@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result, anyhow, bail};
 use screenforge_core::Project;
 use screenforge_media::{Ffmpeg, Quality};
-use screenforge_render::export::{Options, Resolution, check, export};
+use screenforge_render::export::{Format, Options, Resolution, check, export};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::Manager;
@@ -41,14 +41,14 @@ struct Settings {
 
 impl Settings {
     fn options(&self, output: PathBuf) -> Result<Options> {
-        if !matches!(self.format.as_str(), "mp4" | "mov") {
-            bail!(
-                "{} exports are not in the Rust app yet; choose MP4 or MOV",
-                self.format.to_uppercase()
-            );
-        }
         Ok(Options {
             output,
+            format: match self.format.as_str() {
+                "mp4" | "mov" => Format::Mp4,
+                "webm" => Format::WebM,
+                "gif" => Format::Gif,
+                other => bail!("{other} is not a format to export to"),
+            },
             resolution: match self.resolution.as_str() {
                 "720p" => Resolution::P720,
                 "4k" => Resolution::P2160,
@@ -255,8 +255,10 @@ mod tests {
         assert_eq!(options.resolution, Resolution::P2160);
         assert_eq!((options.fps, options.audio_kbps), (60.0, 192));
         assert_eq!(options.quality, Quality::High);
-        let error = settings("gif", "1080p").options("/a.gif".into());
-        assert!(error.unwrap_err().to_string().starts_with("GIF exports"));
+        let format = |name| settings(name, "4k").options("/a".into()).map(|o| o.format);
+        assert_eq!(format("webm").unwrap(), Format::WebM);
+        assert_eq!(format("gif").unwrap(), Format::Gif);
+        assert!(format("avi").is_err());
     }
 
     #[test]

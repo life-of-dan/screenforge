@@ -5,6 +5,7 @@ import type {
   ProjectCursorSettings,
   SavedProject,
 } from '../types';
+import { getCustomWallpaperUrl } from './effects/frame/wallpapers';
 import { normalizeZoomClips } from './effects/zoom/clip';
 import { normalizeMotionClips } from './animation/motionClips';
 import { MOTION_VERSION } from './animation/migrateTransitions';
@@ -169,8 +170,16 @@ export function createNativeExportProject(
     return null;
   }
   const { recordingName, recordingResult, ...rest } = snapshot;
+  const wallpaper = getCustomWallpaperUrl();
   return {
     ...rest,
+    // The user's own wallpaper is kept apart from projects.
+    ...(wallpaper && {
+      frame: {
+        ...snapshot.frame,
+        background: { ...snapshot.frame.background, customWallpaper: wallpaper },
+      },
+    }),
     id: 'export',
     name: recordingName,
     result: recordingResult,

@@ -2,7 +2,8 @@
 //!
 //! Nothing here touches a window or the display server.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
@@ -10,9 +11,12 @@ use screenforge_media::ColorSpace;
 use wgpu::util::DeviceExt;
 
 use crate::captions::{Picture, Shown};
+use crate::effects::{Lens, Spot};
+use crate::ink::{Bitmap, Layer};
 use crate::motion::Pointer;
 use crate::moves::{self, Matrix};
-use crate::scene::{Background, Frame, Look};
+use crate::scene::{BACKDROP, Background, Frame, Look};
+use crate::webcam;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// More marks than one frame can have: the cursor, its trail, a fade and click rings.
@@ -110,9 +114,52 @@ struct Label {
     corner: [f32; 2],
 }
 
+/// A layer's place: from its picture's pixels to the canvas, and past it when it moves.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LayerUniform {
+    canvas: [f32; 4],
+    motion: [[f32; 4]; 3],
+    place: [[f32; 4]; 2],
+    size: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WebcamUniform {
+    area: [f32; 4],
+    crop: [f32; 4],
+    shadow: [f32; 4],
+    look: [f32; 4],
+    yuv: [[f32; 4]; 3],
+    yuv_offset: [f32; 4],
+}
+
 /// A finished frame on its way out of the GPU.
 pub struct Slot {
     buffer: wgpu::Buffer,
+}
+
+/// The camera's picture on the GPU.
+struct WebcamPicture {
+    size: (u32, u32),
+    color: ColorSpace,
+    luma: wgpu::Texture,
+    chroma: wgpu::Texture,
+}
+
+struct Backdrop {
+    small: [wgpu::Texture; 2],
+    draw: wgpu::RenderPipeline,
+    group: wgpu::BindGroup,
+    sigma: f32,
+}
+
+/// The pictures a frame is drawn from, as NV12.
+#[derive(Clone, Copy, Default)]
+pub struct Video<'a> {
+    pub screen: Option<&'a [u8]>,
+    pub webcam: Option<&'a [u8]>,
 }
 
 pub struct Painter {
@@ -134,6 +181,14 @@ pub struct Painter {
     label: wgpu::RenderPipeline,
     /// The letters last drawn, which the next frame mostly draws again.
     letters: Mutex<Option<(Arc<Picture>, wgpu::BindGroup)>>,
+    layer: wgpu::RenderPipeline,
+    /// The pictures of layers, as long as there are such layers.
+    pictures: Mutex<HashMap<usize, (Weak<Bitmap>, wgpu::TextureView)>>,
+    around: wgpu::RenderPipeline,
+    webcam: wgpu::RenderPipeline,
+    webcam_picture: Option<WebcamPicture>,
+    /// The recording, small, for a background of it.
+    backdrop: Option<Backdrop>,
     cover: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     sharpen: wgpu::RenderPipeline,
@@ -146,7 +201,14 @@ pub struct Painter {
 }
 
 impl Painter {
-    pub fn new(gpu: &Gpu, look: &Look, source: (u32, u32), color: ColorSpace) -> Result<Self> {
+    /// `webcam` is the size and color of the camera's recording, where there is one.
+    pub fn new(
+        gpu: &Gpu,
+        look: &Look,
+        source: (u32, u32),
+        color: ColorSpace,
+        webcam: Option<((u32, u32), ColorSpace)>,
+    ) -> Result<Self> {
         let device = &gpu.device;
         let limit = device.limits().max_texture_dimension_2d;
         let largest = [look.width, look.height, source.0, source.1]
@@ -183,7 +245,8 @@ impl Painter {
         let chroma = texture("chroma", half, wgpu::TextureFormat::Rg8Unorm, upload);
         let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
         let canvas = |label| texture(label, (look.width, look.height), FORMAT, drawn);
 
         let pipeline =
@@ -254,7 +317,18 @@ impl Painter {
             &[Some(mark_layout)],
         );
 
-        let wallpaper = wallpaper(gpu, &look.background)?;
+        let small = match &look.background {
+            Background::Blurred(_) => {
+                let side = |length: u32| ((f64::from(length) * BACKDROP).round() as u32).max(1);
+                let size = (side(look.width), side(look.height));
+                Some(["backdrop 1", "backdrop 2"].map(|label| texture(label, size, FORMAT, drawn)))
+            }
+            _ => None,
+        };
+        let wallpaper = match &small {
+            Some([first, _]) => first.clone(),
+            None => wallpaper(gpu, &look.background)?,
+        };
         let cursors = cursor_images(gpu)?;
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("look"),
@@ -294,7 +368,48 @@ impl Painter {
             ],
         );
         let stride = look.width.next_multiple_of(4);
+        let backdrop = small.map(|small| {
+            let draw = pipeline("backdrop", "full", "backdrop", None, &[]);
+            // All of it but the wallpaper, which is what is drawn.
+            let group = group(
+                device,
+                &draw.get_bind_group_layout(0),
+                &[
+                    uniform.as_entire_binding(),
+                    wgpu::BindingResource::Sampler(&sampler),
+                    wgpu::BindingResource::TextureView(&luma.create_view(&Default::default())),
+                    wgpu::BindingResource::TextureView(&chroma.create_view(&Default::default())),
+                ],
+            );
+            Backdrop {
+                small,
+                draw,
+                group,
+                sigma: match look.background {
+                    Background::Blurred(sigma) => (sigma * BACKDROP) as f32,
+                    _ => 0.0,
+                },
+            }
+        });
+        let webcam_picture = webcam.map(|(size, color)| WebcamPicture {
+            size,
+            color,
+            luma: texture("camera luma", size, wgpu::TextureFormat::R8Unorm, upload),
+            chroma: texture(
+                "camera chroma",
+                (size.0.div_ceil(2), size.1.div_ceil(2)),
+                wgpu::TextureFormat::Rg8Unorm,
+                upload,
+            ),
+        });
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         Ok(Self {
+            layer: pipeline("layer", "layer", "layer_pixel", over, &[]),
+            pictures: Mutex::default(),
+            around: pipeline("around", "full", "around", None, &[]),
+            webcam: pipeline("webcam", "full", "webcam", over, &[]),
+            webcam_picture,
+            backdrop,
             marks: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("marks"),
                 size: MAX_MARKS * size_of::<Mark>() as u64,
@@ -358,8 +473,8 @@ impl Painter {
         }
     }
 
-    /// Draws a frame and converts it to NV12 in `slot`. `video` is the recording's frame, NV12.
-    pub fn draw(&self, frame: &Frame, video: Option<&[u8]>, slot: &Slot) -> Result<()> {
+    /// Draws a frame and converts it to NV12 in `slot`.
+    pub fn draw(&self, frame: &Frame, video: Video, slot: &Slot) -> Result<()> {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let picture = self.paint(&mut encoder, frame, video)?;
         let view = picture.create_view(&Default::default());
@@ -414,7 +529,7 @@ impl Painter {
     }
 
     /// Draws a frame and reads it back as RGBA.
-    pub fn still(&self, frame: &Frame, video: Option<&[u8]>) -> Result<Vec<u8>> {
+    pub fn still(&self, frame: &Frame, video: Video) -> Result<Vec<u8>> {
         let (width, height) = (self.look.width, self.look.height);
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -452,13 +567,29 @@ impl Painter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
-        video: Option<&[u8]>,
+        video: Video,
     ) -> Result<&wgpu::Texture> {
-        let shown = frame.source.is_some() && video.is_some();
-        if let Some(video) = video.filter(|_| shown) {
-            self.upload(video)?;
+        let shown = frame.source.is_some() && video.screen.is_some();
+        if let Some(screen) = video.screen.filter(|_| shown) {
+            self.upload(screen, self.source, [&self.luma, &self.chroma])?;
         }
+        let webcam = match (&self.webcam_picture, video.webcam, frame.webcam) {
+            (Some(picture), Some(bytes), Some(webcam)) if shown => {
+                self.upload(bytes, picture.size, [&picture.luma, &picture.chroma])?;
+                Some((picture, webcam))
+            }
+            _ => None,
+        };
         let mut look = self.base;
+        look.media = [
+            frame.media.x,
+            frame.media.y,
+            frame.media.width,
+            frame.media.height,
+        ]
+        .map(|v| v as f32);
+        look.shadow[3] = frame.radius as f32;
+        look.camera[3] *= (self.look.geometry.media.width / frame.media.width.max(1.0)) as f32;
         let camera = frame.camera;
         let zoom = [
             [camera.scale, 0.0, camera.offset.0],
@@ -489,31 +620,30 @@ impl Painter {
         let picture = self.picture.create_view(&Default::default());
         let spare = [0, 1].map(|at: usize| self.spare[at].create_view(&Default::default()));
         let device = &self.gpu.device;
+        if let Some(backdrop) = self.backdrop.as_ref().filter(|_| shown) {
+            let views = [0, 1].map(|at: usize| backdrop.small[at].create_view(&Default::default()));
+            pass(encoder, &views[0], true, |pass| {
+                pass.set_pipeline(&backdrop.draw);
+                pass.set_bind_group(0, &backdrop.group, &[]);
+                pass.draw(0..3, 0..1);
+            });
+            for (from, to, across, down) in [(0, 1, 1.0, 0.0), (1, 0, 0.0, 1.0)] {
+                let values = [across, down, backdrop.sigma, 0.0];
+                over_all(
+                    device,
+                    encoder,
+                    &self.blur,
+                    &views[from],
+                    &views[to],
+                    values,
+                );
+            }
+        }
         pass(encoder, &picture, true, |pass| {
             pass.set_pipeline(&self.compose);
             pass.set_bind_group(0, &self.compose_group, &[]);
             pass.draw(0..3, 0..1);
         });
-
-        let over_all = |encoder: &mut wgpu::CommandEncoder,
-                        pipeline: &wgpu::RenderPipeline,
-                        from: &wgpu::TextureView,
-                        to: &wgpu::TextureView,
-                        values: [f32; 4]| {
-            let group = group(
-                device,
-                &pipeline.get_bind_group_layout(0),
-                &[
-                    uniform_buffer(device, &values).as_entire_binding(),
-                    wgpu::BindingResource::TextureView(from),
-                ],
-            );
-            pass(encoder, to, true, |pass| {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.draw(0..3, 0..1);
-            });
-        };
 
         let sigma = frame
             .covers
@@ -523,33 +653,10 @@ impl Painter {
             .fold(0.0, f64::max) as f32;
         if sigma > 0.0 {
             // What masks blur is the picture without the cursor, so it cannot give away a place.
-            over_all(
-                encoder,
-                &self.blur,
-                &picture,
-                &spare[0],
-                [1.0, 0.0, sigma, 0.0],
-            );
-            over_all(
-                encoder,
-                &self.blur,
-                &spare[0],
-                &spare[1],
-                [0.0, 1.0, sigma, 0.0],
-            );
-        }
-
-        let marks = marks(frame);
-        if !marks.is_empty() {
-            self.gpu
-                .queue
-                .write_buffer(&self.marks, 0, bytemuck::cast_slice(&marks));
-            pass(encoder, &picture, false, |pass| {
-                pass.set_pipeline(&self.mark);
-                pass.set_bind_group(0, &self.mark_group, &[]);
-                pass.set_vertex_buffer(0, self.marks.slice(..));
-                pass.draw(0..4, 0..marks.len() as u32);
-            });
+            let across = [1.0, 0.0, sigma, 0.0];
+            over_all(device, encoder, &self.blur, &picture, &spare[0], across);
+            let down = [0.0, 1.0, sigma, 0.0];
+            over_all(device, encoder, &self.blur, &spare[0], &spare[1], down);
         }
 
         for cover in &frame.covers {
@@ -584,14 +691,225 @@ impl Painter {
             });
         }
 
-        if frame.sharpen > 0.001 {
-            let strength = [0.0, 0.0, frame.sharpen as f32, 0.0];
-            over_all(encoder, &self.sharpen, &picture, &spare[0], strength);
-            self.caption(encoder, frame, &spare[0]);
-            return Ok(&self.spare[0]);
+        let marks = marks(frame);
+        if shown && (frame.lens.is_some() || frame.spot.is_some()) {
+            let values = around(frame, &self.look);
+            over_all(device, encoder, &self.around, &picture, &spare[0], values);
+            encoder.copy_texture_to_texture(
+                self.spare[0].as_image_copy(),
+                self.picture.as_image_copy(),
+                extent(self.look.width, self.look.height, 1),
+            );
         }
-        self.caption(encoder, frame, &picture);
-        Ok(&self.picture)
+        for layer in &frame.beneath {
+            self.draw_layer(encoder, layer, frame, &picture);
+        }
+        if !marks.is_empty() {
+            self.gpu
+                .queue
+                .write_buffer(&self.marks, 0, bytemuck::cast_slice(&marks));
+            pass(encoder, &picture, false, |pass| {
+                pass.set_pipeline(&self.mark);
+                pass.set_bind_group(0, &self.mark_group, &[]);
+                pass.set_vertex_buffer(0, self.marks.slice(..));
+                pass.draw(0..4, 0..marks.len() as u32);
+            });
+        }
+        for layer in &frame.cursor {
+            self.draw_layer(encoder, layer, frame, &picture);
+        }
+
+        let (last, last_view) = if frame.sharpen > 0.001 {
+            let strength = [0.0, 0.0, frame.sharpen as f32, 0.0];
+            over_all(
+                device,
+                encoder,
+                &self.sharpen,
+                &picture,
+                &spare[0],
+                strength,
+            );
+            (&self.spare[0], &spare[0])
+        } else {
+            (&self.picture, &picture)
+        };
+        if let Some((picture, webcam)) = webcam {
+            self.draw_webcam(encoder, picture, &webcam, last_view);
+        }
+        if let Some(keyboard) = &frame.keyboard {
+            self.draw_layer(encoder, keyboard, frame, last_view);
+        }
+        self.caption(encoder, frame, last_view);
+        for layer in &frame.texts {
+            self.draw_layer(encoder, layer, frame, last_view);
+        }
+        Ok(last)
+    }
+
+    /// The picture of a layer on the GPU, with smaller ones of it for when it is drawn small.
+    fn picture_of(&self, picture: &Arc<Bitmap>) -> wgpu::TextureView {
+        let mut held = self.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = Arc::as_ptr(picture) as usize;
+        if let Some((known, view)) = held.get(&key)
+            && known
+                .upgrade()
+                .is_some_and(|known| Arc::ptr_eq(&known, picture))
+        {
+            return view.clone();
+        }
+        // Those whose layers are gone take room for nothing.
+        held.retain(|_, (known, _)| known.strong_count() > 0);
+        let mut levels = vec![Arc::clone(picture)];
+        while let Some(last) = levels.last()
+            && last.width.max(last.height) > 1
+            && levels.len() < 5
+        {
+            let half = Arc::new(last.half());
+            levels.push(half);
+        }
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("layer"),
+            size: extent(picture.width, picture.height, 1),
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, bitmap) in levels.iter().enumerate() {
+            self.gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    mip_level: level as u32,
+                    ..texture.as_image_copy()
+                },
+                &bitmap.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bitmap.width * 4),
+                    rows_per_image: None,
+                },
+                extent(bitmap.width, bitmap.height, 1),
+            );
+        }
+        let view = texture.create_view(&Default::default());
+        held.insert(key, (Arc::downgrade(picture), view.clone()));
+        view
+    }
+
+    fn draw_layer(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        layer: &Layer,
+        frame: &Frame,
+        to: &wgpu::TextureView,
+    ) {
+        let view = self.picture_of(&layer.picture);
+        let (motion, alpha) = if layer.moves {
+            (frame.place, layer.alpha * frame.opacity)
+        } else {
+            (moves::IDENTITY, layer.alpha)
+        };
+        let row = |row: [f64; 3]| [row[0] as f32, row[1] as f32, row[2] as f32, 0.0];
+        let values = LayerUniform {
+            canvas: [
+                self.look.width as f32,
+                self.look.height as f32,
+                alpha as f32,
+                0.0,
+            ],
+            motion: rows(&motion),
+            place: layer.place.map(row),
+            size: [
+                layer.picture.width as f32,
+                layer.picture.height as f32,
+                0.0,
+                0.0,
+            ],
+        };
+        let device = &self.gpu.device;
+        let group = group(
+            device,
+            &self.layer.get_bind_group_layout(0),
+            &[
+                uniform_buffer(device, &[values]).as_entire_binding(),
+                wgpu::BindingResource::Sampler(&self.sampler),
+                wgpu::BindingResource::TextureView(&view),
+            ],
+        );
+        pass(encoder, to, false, |pass| {
+            pass.set_pipeline(&self.layer);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..4, 0..1);
+        });
+    }
+
+    fn draw_webcam(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        picture: &WebcamPicture,
+        webcam: &webcam::Shown,
+        to: &wgpu::TextureView,
+    ) {
+        let area = webcam.area;
+        let (wide, high) = (f64::from(picture.size.0), f64::from(picture.size.1));
+        // As much of the picture as fills the area, from its middle.
+        let scale = (area.width / wide.max(1.0)).max(area.height / high.max(1.0));
+        let part = (
+            (area.width / scale / wide).min(1.0),
+            (area.height / scale / high).min(1.0),
+        );
+        let (yuv, yuv_offset) = to_rgb(picture.color);
+        let values = WebcamUniform {
+            area: [area.x, area.y, area.width, area.height].map(|v| v as f32),
+            crop: [(1.0 - part.0) / 2.0, (1.0 - part.1) / 2.0, part.0, part.1].map(|v| v as f32),
+            shadow: [
+                webcam.shadow_sigma,
+                webcam.shadow_down,
+                webcam.shadow_alpha,
+                webcam.radius,
+            ]
+            .map(|v| v as f32),
+            look: [
+                f32::from(webcam.mirror),
+                webcam.blur as f32,
+                // Camera pixels to a canvas pixel.
+                (1.0 / scale) as f32,
+                0.0,
+            ],
+            yuv,
+            yuv_offset,
+        };
+        let device = &self.gpu.device;
+        let group = group(
+            device,
+            &self.webcam.get_bind_group_layout(0),
+            &[
+                uniform_buffer(device, &[values]).as_entire_binding(),
+                wgpu::BindingResource::Sampler(&self.sampler),
+                wgpu::BindingResource::TextureView(&picture.luma.create_view(&Default::default())),
+                wgpu::BindingResource::TextureView(
+                    &picture.chroma.create_view(&Default::default()),
+                ),
+            ],
+        );
+        let reach = webcam.shadow_sigma * 3.0 + webcam.shadow_down + 2.0;
+        let within = |from: f64, length: f64, most: u32| {
+            let first = (from - reach).floor().clamp(0.0, f64::from(most)) as u32;
+            let last = (from + length + reach).ceil().clamp(0.0, f64::from(most)) as u32;
+            (first, last.saturating_sub(first))
+        };
+        let (x, w) = within(area.x, area.width, self.look.width);
+        let (y, h) = within(area.y, area.height, self.look.height);
+        if w == 0 || h == 0 {
+            return;
+        }
+        pass(encoder, to, false, |pass| {
+            pass.set_scissor_rect(x, y, w, h);
+            pass.set_pipeline(&self.webcam);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        });
     }
 
     /// Draws the caption over the finished picture.
@@ -612,7 +930,7 @@ impl Painter {
                 &self.gpu.queue,
                 &wgpu::TextureDescriptor {
                     label: Some("letters"),
-                    size: extent(letters.width, letters.height, 1),
+                    size: extent(letters.letters.width, letters.letters.height, 1),
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
@@ -621,7 +939,7 @@ impl Painter {
                     view_formats: &[],
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,
-                &letters.pixels,
+                &letters.letters.pixels,
             );
             let group = group(
                 device,
@@ -651,16 +969,20 @@ impl Painter {
         });
     }
 
-    fn upload(&self, video: &[u8]) -> Result<()> {
-        let (width, height) = self.source;
+    fn upload(
+        &self,
+        video: &[u8],
+        (width, height): (u32, u32),
+        to: [&wgpu::Texture; 2],
+    ) -> Result<()> {
         let (half_w, half_h) = (width.div_ceil(2), height.div_ceil(2));
         let luma = (width * height) as usize;
         if video.len() != luma + (half_w * half_h * 2) as usize {
             return Err(anyhow!("a video frame has the wrong size"));
         }
         for (texture, bytes, row, size) in [
-            (&self.luma, &video[..luma], width, (width, height)),
-            (&self.chroma, &video[luma..], half_w * 2, (half_w, half_h)),
+            (to[0], &video[..luma], width, (width, height)),
+            (to[1], &video[luma..], half_w * 2, (half_w, half_h)),
         ] {
             self.gpu.queue.write_texture(
                 texture.as_image_copy(),
@@ -691,14 +1013,14 @@ fn labels(shown: &Shown) -> Vec<Label> {
     });
     let words = picture.words.iter().zip(&shown.colors);
     let words = words.map(|((from, to), color)| {
-        let (from, to) = (*from as f32, (*to as f32).min(picture.width as f32));
-        let width = picture.width as f32;
+        let width = picture.letters.width as f32;
+        let (from, to) = (*from as f32, (*to as f32).min(width));
         Label {
             area: [
                 picture.x as f32 + from,
                 picture.y as f32,
                 to - from,
-                picture.height as f32,
+                picture.letters.height as f32,
             ],
             uv: [from / width, 0.0, (to - from) / width, 1.0],
             color: *color,
@@ -790,9 +1112,15 @@ fn base_uniform(look: &Look, source: (u32, u32), color: ColorSpace) -> LookUnifo
                 *slot = [*r, *g, *b, *at];
             }
         }
-        Background::Wallpaper(_) => uniform.canvas[3] = 2.0,
+        Background::Wallpaper(_) | Background::Picture(_) => uniform.canvas[3] = 2.0,
+        Background::Blurred(_) => uniform.canvas[3] = 3.0,
     }
-    // YUV to RGB, for BT.709 or BT.601.
+    (uniform.yuv, uniform.yuv_offset) = to_rgb(color);
+    uniform
+}
+
+/// YUV to RGB, for BT.709 or BT.601: rows of a matrix, and what to take off first.
+fn to_rgb(color: ColorSpace) -> ([[f32; 4]; 3], [f32; 4]) {
     let (kr, kb) = if color.hd {
         (0.2126, 0.0722)
     } else {
@@ -806,13 +1134,67 @@ fn base_uniform(look: &Look, source: (u32, u32), color: ColorSpace) -> LookUnifo
     };
     let red: f32 = 2.0 * (1.0 - kr) * c;
     let blue: f32 = 2.0 * (1.0 - kb) * c;
-    uniform.yuv = [
+    let matrix = [
         [y, 0.0, red, 0.0],
         [y, -blue * kb / kg, -red * kr / kg, 0.0],
         [y, blue, 0.0, 0.0],
     ];
-    uniform.yuv_offset = [black, 128.0 / 255.0, 128.0 / 255.0, 0.0];
-    uniform
+    (matrix, [black, 128.0 / 255.0, 128.0 / 255.0, 0.0])
+}
+
+/// What the pass about the cursor needs: the lens, the spotlight, and the canvas.
+fn around(frame: &Frame, look: &Look) -> [[f32; 4]; 3] {
+    // Motion moves and scales them with the recording, though it does not tilt them.
+    let moved = |(x, y): (f64, f64)| {
+        let m = &frame.place;
+        let w = m[2][0] * x + m[2][1] * y + m[2][2];
+        (
+            (m[0][0] * x + m[0][1] * y + m[0][2]) / w,
+            (m[1][0] * x + m[1][1] * y + m[1][2]) / w,
+        )
+    };
+    let place = |at: (f64, f64), radius: f64| {
+        let (middle, edge) = (moved(at), moved((at.0 + radius, at.1)));
+        let radius = (edge.0 - middle.0).hypot(edge.1 - middle.1);
+        (middle, radius)
+    };
+    let lens = frame.lens.map_or([0.0; 4], |Lens { at, radius, zoom }| {
+        let ((x, y), r) = place(at, radius);
+        [x, y, r, zoom].map(|v| v as f32)
+    });
+    let spot = frame.spot.map_or([0.0; 4], |Spot { at, radius }| {
+        let ((x, y), r) = place(at, radius);
+        [x, y, r, frame.opacity].map(|v| v as f32)
+    });
+    [
+        lens,
+        spot,
+        [look.width as f32, look.height as f32, 0.0, 0.0],
+    ]
+}
+
+/// Draws a texture onto all of another.
+fn over_all<T: Pod>(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    from: &wgpu::TextureView,
+    to: &wgpu::TextureView,
+    values: T,
+) {
+    let group = group(
+        device,
+        &pipeline.get_bind_group_layout(0),
+        &[
+            uniform_buffer(device, &[values]).as_entire_binding(),
+            wgpu::BindingResource::TextureView(from),
+        ],
+    );
+    pass(encoder, to, true, |pass| {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    });
 }
 
 fn extent(width: u32, height: u32, depth_or_array_layers: u32) -> wgpu::Extent3d {
@@ -906,6 +1288,12 @@ fn wallpaper(gpu: &Gpu, background: &Background) -> Result<wgpu::Texture> {
                 image::ImageFormat::WebP,
             )?
             .to_rgba8();
+            (image.dimensions(), image.into_raw())
+        }
+        Background::Picture(bytes) => {
+            let image = image::load_from_memory(bytes)
+                .context("the background picture cannot be read")?
+                .to_rgba8();
             (image.dimensions(), image.into_raw())
         }
         _ => ((1, 1), vec![0, 0, 0, 255]),

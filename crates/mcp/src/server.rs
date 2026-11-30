@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use screenforge_core::project::Project;
 use screenforge_core::{EditOperation, Library, apply_edits};
 use screenforge_media::Quality;
-use screenforge_render::export::{Options, Resolution, still};
+use screenforge_render::export::{Format, Options, Resolution, still};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -80,7 +80,7 @@ pub enum VideoQuality {
 pub struct StartExport {
     /// The project's id, from list_projects.
     pub id: String,
-    /// The absolute path of the new .mp4. The person chooses where.
+    /// The absolute path of the new .mp4, .mov, .webm or .gif. The person chooses where.
     pub output: String,
     /// Default 1080p.
     pub resolution: Option<VideoResolution>,
@@ -272,7 +272,7 @@ impl Screenforge {
     }
 
     #[tool(
-        description = "Starts exporting a project to a new MP4 and returns at once with the export's number, for get_export. Never overwrites a file. Refuses a project the renderer cannot draw in full yet, and says what is missing: the app can export those.",
+        description = "Starts exporting a project to a new MP4, MOV, WebM or GIF and returns at once with the export's number, for get_export. Never overwrites a file. Refuses a project the renderer cannot draw in full yet, and says what is missing: the app can export those.",
         annotations(
             title = "Export a video",
             read_only_hint = false,
@@ -286,8 +286,10 @@ impl Screenforge {
         if !(10.0..=120.0).contains(&fps) {
             return Err("fps must be from 10 to 120".into());
         }
+        let output = checked_output(&request.output).map_err(failed)?;
         let options = Options {
-            output: checked_output(&request.output).map_err(failed)?,
+            format: Format::of(&output).ok_or("that is no video's name")?,
+            output,
             resolution: match request.resolution {
                 Some(VideoResolution::P720) => Resolution::P720,
                 Some(VideoResolution::P2160) => Resolution::P2160,

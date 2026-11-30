@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use screenforge_core::project::Project;
 use screenforge_media::{Ffmpeg, Quality};
-use screenforge_render::export::{Options, Resolution, export, still};
+use screenforge_render::export::{Format, Options, Resolution, export, still};
 use screenforge_render::gpu::Gpu;
 use serde_json::{Value, json};
 
@@ -52,6 +52,7 @@ fn project(extra: Value) -> Project {
 
 fn options(output: PathBuf) -> Options {
     Options {
+        format: Format::of(&output).unwrap(),
         output,
         resolution: Resolution::P720,
         fps: 30.0,
@@ -149,8 +150,8 @@ fn says_why_the_video_could_not_be_written() {
 #[test]
 fn refuses_what_it_would_not_draw() {
     let dir = tempfile::tempdir().unwrap();
-    let project = project(json!({ "textClips": [
-        { "id": "t", "start": 0, "end": 1, "content": "Hi", "x": 0, "y": 0, "width": 1 }] }));
+    let project =
+        project(json!({ "frame": { "windowBar": { "enabled": true, "style": "macos" } } }));
     let output = dir.path().join("video.mp4");
     let error = export(
         &project,
@@ -159,8 +160,83 @@ fn refuses_what_it_would_not_draw() {
         |_, _| {},
     )
     .unwrap_err();
-    assert!(error.to_string().contains("text"), "{error}");
+    assert!(error.to_string().contains("window bar"), "{error}");
     assert!(!output.exists());
+}
+
+#[test]
+fn other_formats_are_what_their_name_says() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(json!({ "mediaSegments": [
+        { "id": "a", "timelineStart": 0, "timelineEnd": 1, "sourceStart": 0, "sourceEnd": 1 }] }));
+    for (name, kinds) in [
+        ("video.webm", vec!["video", "audio"]),
+        ("video.mov", vec!["video", "audio"]),
+        ("video.gif", vec!["video"]),
+    ] {
+        let output = dir.path().join(name);
+        let options = Options {
+            fps: 20.0,
+            ..options(output.clone())
+        };
+        export(&project, &options, &AtomicBool::new(false), |_, _| {}).unwrap();
+        let found: Vec<_> = streams(&output).into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(found, kinds, "{name}");
+        // Nothing else was left there.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        std::fs::remove_file(output).unwrap();
+    }
+}
+
+#[test]
+fn the_camera_text_keys_and_the_cursor_are_drawn() {
+    if !available() {
+        return;
+    }
+    let extra = |camera: bool| {
+        json!({
+            "result": { "filePath": media("screen-audio.mp4"), "cameraPath": media("screen-audio.mp4"),
+                "duration": 3.0, "startTime": 1000,
+                "recordingArea": { "x": 0, "y": 0, "width": 320, "height": 180 },
+                "mouseData": [
+                    { "type": "move", "x": 160, "y": 90, "timestamp": 1000 },
+                    { "type": "keydown", "keyCategory": "shortcut", "keyLabel": "S",
+                      "modifiers": { "ctrl": true }, "timestamp": 1400 }] },
+            "frame": { "background": { "type": "solid", "solidColor": "#000000", "padding": 0.5,
+                "cornerRadius": 0, "shadowBlur": 0, "shadowOpacity": 0 } },
+            "cursor": { "style": "touch", "size": 300 },
+            "keyboard": { "enabled": true, "background": "light", "opacity": 1 },
+            "camera": { "enabled": camera, "shape": "square", "roundness": 0, "shadow": { "blur": 0, "opacity": 0 } },
+            "cameraClips": [{ "id": "c", "start": 0, "end": 3, "x": 0.02, "y": 0.02, "size": 0.2 }],
+            "textClips": [{ "id": "t", "start": 0, "end": 3, "content": "", "x": 0.8, "y": 0.1,
+                "width": 0.1, "height": 0.1, "fontSize": 40, "fontFamily": "sans-serif",
+                "backgroundColor": "#00ff00", "backgroundOpacity": 100, "backgroundPadding": 0,
+                "color": "#ffffff", "align": "left" }],
+        })
+    };
+    let pixel = |picture: &screenforge_render::export::Still, x: f64, y: f64| {
+        let at = ((y * 720.0) as usize * 1280 + (x * 1280.0) as usize) * 4;
+        <[u8; 3]>::try_from(&picture.pixels[at..at + 3]).unwrap()
+    };
+    let with = still(&project(extra(true)), 1.0, Resolution::P720).unwrap();
+    assert!(with.missing.is_empty(), "{:?}", with.missing);
+    let without = still(&project(extra(false)), 1.0, Resolution::P720).unwrap();
+    // The camera, in the corner, which is otherwise the background.
+    assert_ne!(pixel(&with, 0.1, 0.15), [0, 0, 0]);
+    assert_eq!(pixel(&without, 0.1, 0.15), [0, 0, 0]);
+    // The text's box.
+    assert_eq!(pixel(&with, 0.85, 0.15), [0, 255, 0]);
+    // The keys' panel, at the bottom.
+    let keys = pixel(&with, 0.5, 0.875);
+    assert!(keys.iter().all(|part| *part > 180), "{keys:?}");
+    // The touch cursor greys what is under it.
+    let mut other = extra(false);
+    other["cursor"]["enabled"] = json!(false);
+    let bare = still(&project(other), 1.0, Resolution::P720).unwrap();
+    assert_ne!(pixel(&without, 0.5, 0.5), pixel(&bare, 0.5, 0.5));
 }
 
 #[test]

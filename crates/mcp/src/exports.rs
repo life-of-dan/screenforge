@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, bail};
 use screenforge_core::project::Project;
 use screenforge_core::threads::{self, Role};
-use screenforge_render::export::{Options, check, export};
+use screenforge_render::export::{Format, Options, check, export};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -26,17 +26,14 @@ struct Job {
     ended: Mutex<Option<Result<Value, String>>>,
 }
 
-/// Where an export may go: a new MP4 in a folder that exists.
+/// Where an export may go: a new video in a folder that exists.
 pub fn checked_output(path: &str) -> Result<PathBuf> {
     let path = PathBuf::from(path);
     if !path.is_absolute() {
         bail!("the output path must be absolute");
     }
-    if path
-        .extension()
-        .is_none_or(|extension| !extension.eq_ignore_ascii_case("mp4"))
-    {
-        bail!("the output must end in .mp4");
+    if Format::of(&path).is_none() {
+        bail!("the output must end in .mp4, .mov, .webm or .gif");
     }
     if !path.parent().is_some_and(Path::is_dir) {
         bail!("the folder of {} does not exist", path.display());

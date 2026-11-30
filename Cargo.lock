@@ -4177,6 +4177,7 @@ dependencies = [
  "screenforge-core",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4184,6 +4185,7 @@ name = "screenforge-render"
 version = "0.10.1"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytemuck",
  "cosmic-text",
  "image",

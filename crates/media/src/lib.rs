@@ -46,6 +46,8 @@ pub enum Quality {
 
 /// H.264 encoders, best first. The last one always works where FFmpeg has it.
 const ENCODERS: &[&str] = &["h264_nvenc", "h264_vaapi", "libx264", "libopenh264"];
+/// Those for WebM, which has no H.264.
+const WEBM_ENCODERS: &[&str] = &["av1_nvenc", "vp9_vaapi", "libvpx-vp9"];
 
 impl Ffmpeg {
     /// `SCREENFORGE_FFMPEG`, else the one on the PATH.
@@ -190,19 +192,48 @@ impl Ffmpeg {
                 .find(|name| *name == wanted)
                 .ok_or_else(|| anyhow!("{wanted} is not one of {}", ENCODERS.join(", ")));
         }
-        ENCODERS
-            .iter()
-            .copied()
-            .find(|name| {
-                let mut arguments: Vec<&str> = device_arguments(name).to_vec();
-                arguments.extend(["-f", "lavfi", "-i", "color=s=640x360:r=30:d=0.1"]);
-                if *name == "h264_vaapi" {
-                    arguments.extend(["-vf", "format=nv12,hwupload"]);
-                }
-                arguments.extend(["-c:v", name, "-f", "null", "-"]);
-                self.run(&arguments).is_ok()
-            })
+        self.first_working(ENCODERS)
             .context("FFmpeg has no H.264 encoder that works here")
+    }
+
+    /// The same for WebM.
+    pub fn webm_encoder(&self) -> Result<&'static str> {
+        self.first_working(WEBM_ENCODERS)
+            .context("FFmpeg has no WebM encoder that works here")
+    }
+
+    fn first_working(&self, encoders: &[&'static str]) -> Option<&'static str> {
+        encoders.iter().copied().find(|name| {
+            let mut arguments: Vec<&str> = device_arguments(name).to_vec();
+            arguments.extend(["-f", "lavfi", "-i", "color=s=640x360:r=30:d=0.1"]);
+            if name.ends_with("_vaapi") {
+                arguments.extend(["-vf", "format=nv12,hwupload"]);
+            }
+            arguments.extend(["-c:v", name, "-f", "null", "-"]);
+            self.run(&arguments).is_ok()
+        })
+    }
+
+    /// Writes a video as a GIF, with the colors that suit it best.
+    pub fn write_gif(&self, video: &Path, output: &Path, fps: f64) -> Result<()> {
+        let palette = output.with_extension("palette.png");
+        let made = (|| {
+            let mut first = self.command();
+            first.arg("-i").arg(video);
+            first.args(["-vf", &format!("fps={fps},palettegen=stats_mode=diff")]);
+            first.arg("-y").arg(&palette);
+            self.finish(first, &palette)?;
+            let mut second = self.command();
+            second.arg("-i").arg(video).arg("-i").arg(&palette);
+            second.args([
+                "-lavfi",
+                &format!("fps={fps}[v];[v][1:v]paletteuse=dither=sierra2_4a:diff_mode=rectangle"),
+            ]);
+            second.args(["-loop", "0", "-f", "gif", "-y"]).arg(output);
+            self.finish(second, output)
+        })();
+        let _ = std::fs::remove_file(palette);
+        made
     }
 
     /// Reads `count` frames of `segment` at `fps`, starting `start` seconds into the recording.
@@ -425,7 +456,9 @@ impl Ffmpeg {
             "pipe:0",
         ]);
         if let Some(audio) = &plan.audio {
-            command.arg("-i").arg(&audio.file);
+            for file in &audio.files {
+                command.arg("-i").arg(file);
+            }
             command.args([
                 "-filter_complex",
                 &audio.filter,
@@ -434,18 +467,23 @@ impl Ffmpeg {
                 "-map",
                 "[audio]",
             ]);
-            command.args(["-c:a", "aac", "-b:a", &format!("{}k", plan.audio_kbps)]);
+            let codec = match plan.kind {
+                Kind::WebM => "libopus",
+                Kind::Mp4 => "aac",
+            };
+            command.args(["-c:a", codec, "-b:a", &format!("{}k", plan.audio_kbps)]);
         }
-        if plan.encoder == "h264_vaapi" {
+        if plan.encoder.ends_with("_vaapi") {
             command.args(["-vf", "hwupload"]);
         }
         command.args(["-c:v", plan.encoder]);
         command.args(encoder_arguments(plan.encoder, plan.quality));
         command.args(["-color_range", "tv", "-colorspace", "bt709"]);
         command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
-        command
-            .args(["-movflags", "+faststart", "-y"])
-            .arg(&plan.output);
+        if plan.kind == Kind::Mp4 {
+            command.args(["-movflags", "+faststart"]);
+        }
+        command.arg("-y").arg(&plan.output);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -510,7 +548,7 @@ fn seconds(described: &Value) -> Option<f64> {
 /// What the encoder needs before its input.
 fn device_arguments(encoder: &str) -> &'static [&'static str] {
     match encoder {
-        "h264_vaapi" => &["-vaapi_device", "/dev/dri/renderD128"],
+        "h264_vaapi" | "vp9_vaapi" => &["-vaapi_device", "/dev/dri/renderD128"],
         _ => &[],
     }
 }
@@ -535,6 +573,19 @@ fn encoder_arguments(encoder: &str, quality: Quality) -> Vec<String> {
             let mut arguments = list(&["-rc", "vbr", "-b:v", "0", "-bf", "2"]);
             arguments.extend(list(&["-preset", &format!("p{}", level(3, 5, 6))]));
             arguments.extend(list(&["-cq", &level(29, 23, 18)]));
+            arguments
+        }
+        "av1_nvenc" => {
+            let mut arguments = list(&["-rc", "vbr", "-b:v", "0"]);
+            arguments.extend(list(&["-preset", &format!("p{}", level(3, 5, 6))]));
+            arguments.extend(list(&["-cq", &level(38, 32, 26)]));
+            arguments
+        }
+        "vp9_vaapi" => list(&["-global_quality", &level(120, 90, 60)]),
+        "libvpx-vp9" => {
+            let mut arguments = list(&["-b:v", "0", "-row-mt", "1", "-deadline", "good"]);
+            arguments.extend(list(&["-cpu-used", &level(6, 4, 2)]));
+            arguments.extend(list(&["-crf", &level(40, 33, 26)]));
             arguments
         }
         "h264_vaapi" => list(&["-qp", &level(28, 23, 18)]),
@@ -620,8 +671,17 @@ impl Drop for Reader {
     }
 }
 
+/// Which kind of file a video is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// MP4 or MOV, by the output's name.
+    Mp4,
+    WebM,
+}
+
 pub struct WritePlan {
     pub output: PathBuf,
+    pub kind: Kind,
     pub width: u32,
     pub height: u32,
     pub fps: f64,
@@ -805,22 +865,120 @@ impl Drop for Writer {
     }
 }
 
-/// The recording's sound, cut and sped up like its picture.
+/// The video's sound: the recording's, cut and sped up like its picture, with music and clicks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Audio {
-    pub file: PathBuf,
+    pub files: Vec<PathBuf>,
+    /// What to do with them, as inputs 1 and on, to come to `[audio]`.
     pub filter: String,
 }
 
+/// Music under the video.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Music {
+    file_path: PathBuf,
+    /// Where in the file it begins.
+    start_time: f64,
+    timeline_start: f64,
+    timeline_end: f64,
+    fit_to_video: bool,
+    volume: f64,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Self {
+            file_path: PathBuf::new(),
+            start_time: 0.0,
+            timeline_start: 0.0,
+            timeline_end: 0.0,
+            fit_to_video: false,
+            volume: 1.0,
+        }
+    }
+}
+
 impl Audio {
-    pub fn plan(project: &Project, probe: &Probe) -> Option<Self> {
-        let file = match &project.result.audio_path {
-            Some(path) => PathBuf::from(path),
-            None if probe.has_audio => PathBuf::from(&project.result.file_path),
-            None => return None,
+    /// `clicks` is a sound file as long as the video. None when there is nothing to hear.
+    pub fn plan(project: &Project, probe: &Probe, clicks: Option<&Path>) -> Option<Self> {
+        let recorded = match &project.result.audio_path {
+            Some(path) => Some(PathBuf::from(path)),
+            None if probe.has_audio => Some(PathBuf::from(&project.result.file_path)),
+            None => None,
         };
-        let filter = audio_filter(&project.segments())?;
-        Some(Self { file, filter })
+        let music: Vec<Music> = project
+            .extra
+            .get("musicClips")
+            .and_then(|clips| serde_json::from_value(clips.clone()).ok())
+            .unwrap_or_default();
+        Self::mix(
+            recorded,
+            &project.segments(),
+            &music,
+            clicks,
+            project.timeline_duration(),
+        )
+    }
+
+    fn mix(
+        recorded: Option<PathBuf>,
+        segments: &[MediaSegment],
+        music: &[Music],
+        clicks: Option<&Path>,
+        length: f64,
+    ) -> Option<Self> {
+        let mut files = Vec::new();
+        let mut chains = Vec::new();
+        let voice = recorded.and_then(|file| Some((file, audio_filter(segments)?)));
+        if let Some((file, filter)) = voice {
+            files.push(file);
+            chains.push(format!("{filter}[t0]"));
+        }
+        for clip in music {
+            let end = if clip.fit_to_video {
+                length
+            } else {
+                clip.timeline_end.min(length)
+            };
+            let lasts = end - clip.timeline_start;
+            if lasts <= 0.01 || !clip.file_path.is_file() {
+                continue;
+            }
+            files.push(clip.file_path.clone());
+            // Over and over until it ends.
+            chains.push(format!(
+                "[{}:a:0]atrim=start={:.6},asetpts=PTS-STARTPTS,aresample=48000,\
+                 aformat=sample_fmts=fltp:channel_layouts=stereo,aloop=loop=-1:size=2147483647,\
+                 atrim=duration={lasts:.6},volume={:.6},adelay={}:all=1[t{}]",
+                files.len(),
+                clip.start_time.max(0.0),
+                clip.volume.clamp(0.001, 1.0),
+                (clip.timeline_start.max(0.0) * 1000.0).round(),
+                chains.len(),
+            ));
+        }
+        if let Some(clicks) = clicks {
+            files.push(clicks.to_owned());
+            chains.push(format!(
+                "[{}:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo[t{}]",
+                files.len(),
+                chains.len()
+            ));
+        }
+        let filter = match chains.len() {
+            0 => return None,
+            1 => format!("{};[t0]anull[audio]", chains[0]),
+            count => {
+                let inputs: String = (0..count).map(|index| format!("[t{index}]")).collect();
+                format!(
+                    "{};{inputs}amix=inputs={count}:normalize=0:dropout_transition=0,\
+                     apad,atrim=duration={length:.6}[audio]",
+                    chains.join(";")
+                )
+            }
+        };
+        Some(Self { files, filter })
     }
 }
 
@@ -866,7 +1024,7 @@ fn audio_filter(segments: &[MediaSegment]) -> Option<String> {
         .collect();
     let count = chains.len();
     Some(format!(
-        "{};{inputs}concat=n={count}:v=0:a=1[audio]",
+        "{};{inputs}concat=n={count}:v=0:a=1",
         chains.join(";")
     ))
 }
@@ -949,8 +1107,51 @@ mod tests {
         let filter =
             audio_filter(&[segment(1.0, 2.0, 1.0, true), segment(2.0, 3.0, 1.0, false)]).unwrap();
         assert!(filter.starts_with("anullsrc=r=48000:cl=stereo,atrim=duration=1.000000[p0];[1:a]"));
-        assert!(filter.ends_with("[p0][p1][p2]concat=n=3:v=0:a=1[audio]"));
+        assert!(filter.ends_with("[p0][p1][p2]concat=n=3:v=0:a=1"));
         assert_eq!(audio_filter(&[segment(0.0, 1.0, 1.0, false)]), None);
+    }
+
+    #[test]
+    fn music_and_clicks_are_mixed_with_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.mp3");
+        std::fs::write(&song, "x").unwrap();
+        let music = Music {
+            file_path: song.clone(),
+            start_time: 2.0,
+            timeline_start: 1.5,
+            timeline_end: 9.0,
+            volume: 0.5,
+            ..Music::default()
+        };
+        let gone = Music {
+            file_path: "/no/such/song.mp3".into(),
+            ..music.clone()
+        };
+        let segments = [segment(0.0, 4.0, 1.0, true)];
+        let audio = Audio::mix(
+            Some("/voice.mp4".into()),
+            &segments,
+            &[music, gone],
+            Some(Path::new("/clicks.wav")),
+            4.0,
+        )
+        .unwrap();
+        assert_eq!(
+            audio.files,
+            [Path::new("/voice.mp4"), &song, Path::new("/clicks.wav")]
+        );
+        assert!(audio.filter.contains("[2:a:0]atrim=start=2.000000"));
+        assert!(
+            audio
+                .filter
+                .contains("atrim=duration=2.500000,volume=0.500000,adelay=1500:all=1")
+        );
+        assert!(audio.filter.contains("[3:a:0]") && audio.filter.contains("amix=inputs=3"));
+        // The recording alone is not mixed with anything.
+        let alone = Audio::mix(Some("/voice.mp4".into()), &segments, &[], None, 4.0).unwrap();
+        assert!(alone.filter.ends_with("[t0];[t0]anull[audio]"));
+        assert_eq!(Audio::mix(None, &segments, &[], None, 4.0), None);
     }
 
     #[test]

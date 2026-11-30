@@ -2,6 +2,7 @@ import { Container, Graphics, Text } from 'pixi.js';
 import { useStore } from '../../../store';
 import type { PixiEffect, PixiEffectUpdater, PixiScene } from '../../pixi/types';
 import { createLocalMsaaFilter } from '../../pixi/edgeSmoothing';
+import { mapSourceTimeToTimelineTime } from '../../helpers/segments';
 import type { TextClip } from '../../../types';
 
 const REFERENCE_HEIGHT = 1080;
@@ -86,8 +87,10 @@ export const textPixiEffect: PixiEffect<null> = {
 
     const nodes = new Map<string, ClipNode>();
 
-    return (t) => {
-      const { textClips } = useStore.getState();
+    return (sourceTime) => {
+      const { textClips, mediaSegments } = useStore.getState();
+      // Text is placed on the timeline, where cuts and speed have moved things.
+      const t = mapSourceTimeToTimelineTime(mediaSegments, sourceTime) ?? sourceTime;
 
       const canvasWidth = scene.app.renderer.width - 2 * scene.app.stage.x;
       const canvasHeight = scene.app.renderer.height - 2 * scene.app.stage.y;

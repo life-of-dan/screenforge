@@ -1,6 +1,6 @@
 //! Exports a project from the command line.
 //!
-//!   screenforge-export project.json video.mp4 [720p|1080p|4k] [fps] [fast|balanced|high]
+//!   screenforge-export project.json video.mp4|.mov|.webm|.gif [720p|1080p|4k] [fps] [fast|balanced|high]
 //!   screenforge-export project.json picture.png --at seconds
 
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, bail};
 use screenforge_core::project::Project;
 use screenforge_media::Quality;
-use screenforge_render::export::{Options, Resolution, export, still};
+use screenforge_render::export::{Format, Options, Resolution, export, still};
 use serde_json::{Value, json};
 
 fn main() -> Result<()> {
@@ -35,6 +35,8 @@ fn main() -> Result<()> {
         _ => Resolution::P1080,
     };
     let options = Options {
+        format: Format::of(Path::new(output))
+            .context("the output must end in .mp4, .mov, .webm or .gif")?,
         output: PathBuf::from(output),
         resolution,
         fps: rest

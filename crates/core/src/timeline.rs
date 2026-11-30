@@ -22,6 +22,18 @@ pub fn segment_at(segments: &[MediaSegment], time: f64) -> Option<&MediaSegment>
     })
 }
 
+/// Where a moment of the recording is on the timeline. None when it was cut out of the picture.
+pub fn timeline_at(segments: &[MediaSegment], source: f64) -> Option<f64> {
+    segments
+        .iter()
+        .filter(|segment| segment.video_enabled)
+        .find(|segment| {
+            source >= segment.source_start
+                && (source < segment.source_end || (source - segment.source_end).abs() <= 1e-4)
+        })
+        .map(|segment| segment.timeline_start + (source - segment.source_start) / segment.speed)
+}
+
 fn split_key(time: f64) -> i64 {
     (time * 1000.0).round() as i64
 }
