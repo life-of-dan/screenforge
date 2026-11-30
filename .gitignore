@@ -124,3 +124,6 @@ native/bin/linux-*/
 
 # Local agent/editor state
 .claude/settings.local.json
+
+# Rust build output
+target/

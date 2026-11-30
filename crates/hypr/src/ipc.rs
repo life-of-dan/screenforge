@@ -1,0 +1,127 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde::de::DeserializeOwned;
+
+use crate::model::{Monitor, Point, Window};
+
+const TIMEOUT: Duration = Duration::from_secs(1);
+/// Bigger than any answer asked for here; past it the socket is not Hyprland's.
+const MAX_ANSWER: u64 = 8 * 1024 * 1024;
+
+/// The running Hyprland session.
+#[derive(Debug, Clone)]
+pub struct Hyprland {
+    dir: PathBuf,
+}
+
+/// The folder with the sockets of the session `signature` names.
+pub fn socket_dir(runtime_dir: Option<&Path>, signature: &str) -> Option<PathBuf> {
+    let signature = signature.trim();
+    // It becomes part of a path.
+    if signature.is_empty() || signature.contains('/') || signature.contains("..") {
+        return None;
+    }
+    runtime_dir.map(|dir| dir.join("hypr").join(signature))
+}
+
+impl Hyprland {
+    /// The session this program runs in, or `None` outside Hyprland.
+    pub fn current() -> Option<Self> {
+        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let dir = socket_dir(runtime.as_deref(), &signature)?;
+        dir.join(".socket.sock").exists().then_some(Self { dir })
+    }
+
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// Sends one command (such as `j/cursorpos`). Each is its own connection: write the command,
+    /// then read until Hyprland closes it.
+    pub(crate) fn request(&self, command: &str) -> Result<String> {
+        let path = self.dir.join(".socket.sock");
+        let mut socket = UnixStream::connect(&path)
+            .with_context(|| format!("Hyprland is not listening at {}", path.display()))?;
+        socket.set_read_timeout(Some(TIMEOUT))?;
+        socket.set_write_timeout(Some(TIMEOUT))?;
+        socket.write_all(command.as_bytes())?;
+        let mut answer = String::new();
+        socket.take(MAX_ANSWER).read_to_string(&mut answer)?;
+        if answer.len() as u64 == MAX_ANSWER {
+            bail!("Hyprland's answer to \"{command}\" is too long");
+        }
+        Ok(answer)
+    }
+
+    fn ask<T: DeserializeOwned>(&self, command: &str) -> Result<T> {
+        let answer = self.request(command)?;
+        serde_json::from_str(&answer)
+            .with_context(|| format!("Hyprland's answer to \"{command}\" was not understood"))
+    }
+
+    pub fn monitors(&self) -> Result<Vec<Monitor>> {
+        self.ask("j/monitors")
+    }
+
+    pub fn windows(&self) -> Result<Vec<Window>> {
+        self.ask("j/clients")
+    }
+
+    /// The pointer, in the desktop's logical coordinates.
+    pub fn pointer(&self) -> Result<Point> {
+        self.ask("j/cursorpos")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    fn answering(answer: &'static str) -> (tempfile::TempDir, Hyprland) {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buffer = [0; 64];
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        let hyprland = Hyprland::at(dir.path());
+        (dir, hyprland)
+    }
+
+    #[test]
+    fn reads_the_pointer() {
+        let (_dir, hyprland) = answering(r#"{"x": 1395, "y": 824}"#);
+        assert_eq!(
+            hyprland.pointer().unwrap(),
+            Point {
+                x: 1395.0,
+                y: 824.0
+            }
+        );
+    }
+
+    #[test]
+    fn an_answer_it_cannot_read_is_an_error() {
+        let (_dir, hyprland) = answering("unknown request");
+        assert!(hyprland.monitors().is_err());
+    }
+
+    #[test]
+    fn a_signature_cannot_name_another_folder() {
+        let runtime = Path::new("/run/user/1000");
+        assert!(socket_dir(Some(runtime), "abc_1_2").is_some());
+        for bad in ["", "../x", "a/b", ".."] {
+            assert!(socket_dir(Some(runtime), bad).is_none(), "{bad}");
+        }
+    }
+}

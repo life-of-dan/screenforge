@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.10.1"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/life-of-dan/screenforge"
+rust-version = "1.90"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+tracing = "0.1"
+screenforge-core = { path = "crates/core" }
+screenforge-hypr = { path = "crates/hypr" }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# Pixel and decoding code is unusably slow unoptimized, in development builds too.
+[profile.dev.package."*"]
+opt-level = 2
