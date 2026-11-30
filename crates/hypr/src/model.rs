@@ -37,10 +37,38 @@ impl Rect {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// A workspace as windows and monitors name it. Hyprland 0.57 gives special ones an address and
+/// a type but no number; before that, a negative number was all they had.
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Workspace {
-    pub id: i64,
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+}
+
+impl Workspace {
+    /// Whether it lies over the normal one, like a scratchpad.
+    pub fn is_special(&self) -> bool {
+        self.kind == "special" || self.id.is_some_and(|id| id < 0)
+    }
+
+    fn is_none(&self) -> bool {
+        self.address.is_empty() && matches!(self.id, None | Some(0))
+    }
+
+    fn is(&self, other: &Workspace) -> bool {
+        if self.is_none() || other.is_none() {
+            return false;
+        }
+        if self.address.is_empty() || other.address.is_empty() {
+            self.id == other.id
+        } else {
+            self.address == other.address
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,7 +91,8 @@ pub struct Monitor {
     #[serde(default)]
     pub focused: bool,
     pub active_workspace: Workspace,
-    pub special_workspace: Option<Workspace>,
+    #[serde(default)]
+    pub special_workspace: Workspace,
 }
 
 impl Monitor {
@@ -85,12 +114,8 @@ impl Monitor {
     }
 
     /// Whether a workspace is on screen here: the active one, or a special one over it.
-    pub fn shows(&self, workspace: i64) -> bool {
-        let special = self
-            .special_workspace
-            .as_ref()
-            .map_or(0, |special| special.id);
-        workspace == self.active_workspace.id || (special != 0 && workspace == special)
+    pub fn shows(&self, workspace: &Workspace) -> bool {
+        workspace.is(&self.active_workspace) || workspace.is(&self.special_workspace)
     }
 }
 

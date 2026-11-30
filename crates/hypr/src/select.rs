@@ -45,7 +45,7 @@ fn visible<'a>(
             let monitor = monitors
                 .iter()
                 .find(|monitor| monitor.id == window.monitor)?;
-            if !window.pinned && !monitor.shows(window.workspace.id) {
+            if !window.pinned && !monitor.shows(&window.workspace) {
                 return None;
             }
             let area = window.area().intersection(&monitor.area())?;
@@ -54,8 +54,8 @@ fn visible<'a>(
         .collect();
     // How Hyprland stacks them: a special workspace over the rest, then pinned, then fullscreen,
     // then floating; within a layer the last focused is on top.
-    seen.sort_by_key(|(window, monitor, _)| {
-        let special = window.workspace.id < 0 && window.workspace.id != monitor.active_workspace.id;
+    seen.sort_by_key(|(window, _, _)| {
+        let special = window.workspace.is_special();
         (
             std::cmp::Reverse((
                 special,
@@ -248,5 +248,36 @@ mod tests {
         let mut turned = monitors().remove(1);
         turned.transform = 1;
         assert_eq!(turned.area().width, 1080.0);
+    }
+
+    /// As Hyprland 0.57.2 answers: special workspaces have no number.
+    #[test]
+    fn reads_what_hyprland_057_answers() {
+        let normal = json!({ "address": "1", "id": 1, "type": "normal", "name": "1" });
+        let scratch = json!({ "address": "s", "type": "special", "name": "special:magic" });
+        let none = json!({ "address": "", "type": "", "name": "" });
+        let monitor = |special: &serde_json::Value| -> Vec<Monitor> {
+            serde_json::from_value(json!([{
+                "id": 0, "name": "HDMI-A-1", "x": 0, "y": 0, "width": 1920, "height": 1080,
+                "scale": 1, "activeWorkspace": normal, "specialWorkspace": special
+            }]))
+            .unwrap()
+        };
+        let full = [0.0, 0.0, 1920.0, 1080.0];
+        let windows = [
+            window(
+                "normal",
+                1,
+                0,
+                full,
+                json!({ "workspace": normal, "focusHistoryID": 0 }),
+            ),
+            window("scratch", 1, 0, full, json!({ "workspace": scratch })),
+        ];
+        assert_eq!(
+            addresses(targets(&monitor(&scratch), &windows, 1)),
+            ["scratch", "normal"]
+        );
+        assert_eq!(addresses(targets(&monitor(&none), &windows, 1)), ["normal"]);
     }
 }
