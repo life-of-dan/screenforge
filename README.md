@@ -85,7 +85,7 @@ All builds are also on the [GitHub releases page](https://github.com/screenforge
 - **Undo/redo**, autosave, a project library, and style presets that save cursor, camera, frame and caption styling together
 
 ### Captions
-- Transcription with Whisper (tiny, base, small or medium) on ONNX Runtime
+- Transcription with Whisper (tiny, base, small or medium) on ONNX Runtime, or on the GPU in the Rust app
 - Word-level timing, click-to-edit segments, full styling
 - Export as SRT or burn captions into the video
 
@@ -121,7 +121,7 @@ For a deeper tour, read [`docs/FOUNDATION.md`](./docs/FOUNDATION.md) and [`docs/
 | UI | React 19, Tailwind CSS v4, Zustand |
 | Rendering | Pixi.js (export), Canvas 2D (live preview) |
 | Video processing | FFmpeg (bundled) |
-| Transcription | Whisper on ONNX Runtime |
+| Transcription | Whisper on ONNX Runtime; whisper.cpp with Vulkan in the Rust app |
 | Build | Vite, TypeScript |
 | Tests | Vitest |
 
@@ -147,12 +147,29 @@ macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linu
 | `bun run test:unit` | Unit tests |
 | `bun run test:export` | Export pipeline tests |
 | `bun run make` | Build installers for your platform |
+| `bun run start:app` | Run the Rust app in dev mode ([below](#the-rust-app)) |
+| `bun run build:app` | Build the Rust app |
 | `bun run test:rust` | Rust tests |
 | `bun run build:mcp` | Build the MCP server |
 | `bun run build:export` | Build the command line exporter |
+| `bun run build:captions` | Build the caption engine, which is a command line tool too |
 | `bun run make:arch` | Build a pacman package (Arch Linux, x64) |
 
 Builds from forks ship with auto-update turned off.
+
+### The Rust app
+
+Screenforge is being rewritten in Rust ([progress](./refactor.md)). On Linux you can try the editor: it opens, plays, edits, captions and exports the projects you already have. Captions and exports run on the GPU. It does not record yet.
+
+```bash
+# On Arch. Rust 1.90+ may also come from rustup.
+sudo pacman -S --needed rust cmake clang webkit2gtk-4.1 vulkan-headers shaderc ffmpeg
+bun install
+bun run build:app
+target/release/screenforge
+```
+
+It uses the same projects and settings as the Electron app, so run one of them at a time. To try it on copies, set `SCREENFORGE_DATA_DIR` to a copy of `~/.config/Screenforge`. Effects it cannot draw yet are named when you export ([list](./refactor.md#the-renderer)).
 
 ### Editing with Claude (MCP)
 
@@ -182,7 +199,8 @@ The package lands in `out/make/pacman/x64/`. Remove the app with `sudo pacman -R
 ```
 electron/          Main process: capture, FFmpeg, IPC, file I/O
   modules/         One folder per feature (channel.ts / service.ts / bridge.ts)
-src/               Renderer: React editor
+src/               Renderer: React editor, shown by both apps
+crates/            Rust: the new app, renderer, captions, project model, MCP server
   store/           Zustand store with undo/redo
   lib/effects/     Zoom, frame, cursor, camera, keyboard (Canvas 2D + Pixi.js)
   locales/         Translations

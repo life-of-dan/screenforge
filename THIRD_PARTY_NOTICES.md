@@ -53,3 +53,7 @@ app's user data directory — they are not bundled in this repository.
 
 - **Whisper license:** MIT
 - **Runtime license:** `@huggingface/transformers` is Apache-2.0
+- **In the Rust app:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+  (MIT), built in through [whisper-rs](https://codeberg.org/tazz4843/whisper-rs)
+  (Unlicense), with its own copies of the same models
+  (`ggerganov/whisper.cpp` on Hugging Face, MIT)

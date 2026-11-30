@@ -19,6 +19,10 @@ bun run test:rust          # Rust tests (cargo test --workspace)
 bun run lint:rust          # Clippy, warnings as errors
 bun run build:mcp          # The MCP server: target/release/screenforge-mcp
 bun run build:export       # Command line export: target/release/screenforge-export
+bun run start:app          # The Rust app in dev mode (Vite + cargo run)
+bun run build:app          # The Rust app: target/release/screenforge and screenforge-captions
+bun run test:app           # Drives the Rust app on a virtual display (needs bwrap, Xvfb, ImageMagick)
+bun run build:captions     # The caption engine (needs CMake, libclang, Vulkan headers, glslc)
 ```
 
 Always run `bun run lint` and `bun run format` after writing TypeScript, and `cargo fmt --all` and
@@ -34,21 +38,26 @@ pointer cursor sessions with a pointer from a **plugin's** `wl_seat`. A session 
 seats (the Cua plugin adds `Cua-Agent` and `Cua-Agent-2`), so use only the seat named `Hyprland`,
 never the last one seen. Passing in the sandbox is not proof: it has no plugins. Ask the user before
 any capture test on the live session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`) is
-fine.
+fine. The same goes for the app's window: try it under `scripts/app-sandbox.sh` (an X display with
+no way out), and ask before starting it on the live session.
 
 ## Architecture
 
-Screenforge is moving from Electron to Rust. `refactor.md` has the plan, the measurements
-behind it and what is done. Until the Rust app is complete **Electron still runs the app**, so both
-halves below are live.
+Screenforge is moving from Electron to Rust. `refactor.md` has the plan, the measurements behind it
+and what is done. There are **two apps** until the Rust one can record: `crates/app` (Tauri) and
+`electron/`. They show the same pages (`src/`) and share projects and settings, so a change to either
+must keep both working.
 
 ### Rust crates (`crates/`)
 
 | Crate | What it holds |
 |---|---|
-| `core` | Project model, timeline edits, on-disk library, thread placement. No screen, GPU or window |
+| `core` | Project model, timeline edits, on-disk library, settings, presets, thread placement. No screen, GPU or window |
+| `media` | FFmpeg, as processes: probing, reading, writing |
 | `hypr` | Hyprland's monitors, windows (by stacking order) and pointer. Reads its IPC socket only |
 | `render` | Draws and exports on the GPU (wgpu, FFmpeg's hardware codecs). Opens no window or display |
+| `captions` | Speech to words with whisper.cpp on the GPU. Builds without it; `screenforge-captions` needs the `vulkan` feature |
+| `app` | The Tauri app: answers what the pages call, serves them recordings, opens their windows |
 | `mcp` | `screenforge-mcp`, the MCP server Claude edits projects with |
 
 - Every edit goes through `screenforge_core::apply_edits`: all operations or none. Add an operation
@@ -65,9 +74,23 @@ halves below are live.
 - Times are seconds. Timeline time and recording time differ once there are cuts or speed changes;
   convert with `MediaSegment::source_at`.
 
+In the app:
+
+- `window.screenforge` is `electron/bridge.ts` over `crates/app/bridge/ipc.ts`; `crates/app/bridge/main.ts`
+  adds what only this app has. A channel goes in `router.rs`: in `ROUTES` with its handler, or in
+  `NOT_YET`, which a test holds against `electron/channels.ts`. Handlers run on threads of their own
+  and may block.
+- Pages cannot play files from a scheme of the app's own in WebKitGTK. Always build file addresses
+  with `createScreenforgeFileUrl`, which uses the media server here and `screenforge://` in Electron.
+- The pages have a content security policy (`tauri.conf.json`): no `eval`, no inline scripts, nothing
+  from other hosts.
+- `src/` may check `window.screenforge.renderProject`, which only this app has, to export natively.
+- Motion exists twice, in `src/lib/animation/` and `crates/render/src/moves.rs`. Both are tested
+  against `test/fixtures/render/moves.json`; see `moves.golden.test.ts` for changing it.
+
 ### Electron app
 
-The current app is an Electron desktop app for screen recording with automatic zoom/cursor tracking. Video processing runs through a bundled FFmpeg.
+Screen recording with automatic zoom/cursor tracking. Video processing runs through a bundled FFmpeg.
 
 ### Process Split
 
@@ -75,7 +98,7 @@ The current app is an Electron desktop app for screen recording with automatic z
 
 **Renderer** (`src/`): React 19 UI, Zustand state, canvas preview, timeline editor.
 
-**Bridge**: `electron/preload.ts` exposes `window.screenforge` API via context bridge. `sandbox: false` is intentional — required for `uiohook-napi` and the native macOS capture binary. All IPC channel names are centralized in `electron/channels.ts`.
+**Bridge**: `electron/bridge.ts` composes the `window.screenforge` API; `electron/preload.ts` exposes it via context bridge. `sandbox: false` is intentional — required for `uiohook-napi` and the native macOS capture binary. All IPC channel names are centralized in `electron/channels.ts`.
 
 ### Module Pattern (Main Process)
 
@@ -84,7 +107,7 @@ Each feature under `electron/modules/` follows the same three-file pattern:
 - `service.ts` — business logic only, no IPC knowledge
 - `bridge.ts` — preload-side API using `createInvokeBridge`, `createSendBridge`, `createSubscription`
 
-These are composed into `window.screenforge` inside `electron/preload.ts` via `contextBridge.exposeInMainWorld`. Always add new channels to `electron/channels.ts` rather than hardcoding strings.
+These are composed into `window.screenforge` in `electron/bridge.ts`, which `electron/preload.ts` exposes via `contextBridge.exposeInMainWorld` and the Rust app's `crates/app/bridge` serves too. Always add new channels to `electron/channels.ts` rather than hardcoding strings.
 
 ### State Management
 
@@ -166,7 +189,9 @@ For nested rounded elements use `visual-concentric-radius`: inner radius = outer
 | `src/app.tsx` | App shell + global IPC event listeners |
 | `electron/main.ts` | Window creation, module registration |
 | `electron/channels.ts` | IPC channel name constants |
+| `electron/bridge.ts` | Composes window.screenforge, for both apps |
 | `electron/preload.ts` | contextBridge — exposes window.screenforge |
+| `crates/app/src/router.rs` | The Rust app's channels |
 | `electron/lib/ipc-main.ts` | handleChannel, listenChannel helpers |
 | `electron/lib/ipc-renderer.ts` | createInvokeBridge, createSendBridge, createSubscription |
 | `src/components/ProjectPersistenceProvider.tsx` | Save/autosave lifecycle |
