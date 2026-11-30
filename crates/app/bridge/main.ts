@@ -2,13 +2,21 @@ import { screenforgeBridge } from '../../../electron/bridge';
 import { normalizeSavedProject } from 'src/lib/effects/frame';
 import { decideWhatsNew } from 'src/lib/whatsNew/decision';
 import type {
+  DisplayPickerPurpose,
   ExportResult,
+  NativeDevice,
+  NativeDevices,
   NativeExportRequest,
+  PickableWindow,
   SavedProject,
   ScreenforgeAPI,
+  ScreenshotCaptureData,
   StoredProjectLike,
+  WindowPickerApi,
 } from 'src/types';
-import { call } from './ipc';
+import { createScreenforgeFileUrl } from 'src/lib/screenforge-url';
+import { watchDrags } from './drag';
+import { call, createSubscription, createVoidSubscription } from './ipc';
 import { watchPlayers } from './player';
 
 // Runs before the app's own code and gives it `window.screenforge`, as Electron's preload does.
@@ -55,7 +63,44 @@ const consumeWhatsNewOnLaunch: ScreenforgeAPI['consumeWhatsNewOnLaunch'] = async
   return { show, sinceVersion, currentVersion };
 };
 
+const nativeDevices: NativeDevices = {
+  microphones: () => call<NativeDevice[]>('devices:microphones', []),
+  openMicrophone: (id) => call<{ id: string }>('devices:open-microphone', [id]),
+  closeMicrophone: () => call<void>('devices:close-microphone', []),
+  onLevel: createSubscription<number>('devices:level'),
+  cameras: () => call<NativeDevice[]>('devices:cameras', []),
+  openCamera: (id) => call<{ id: string }>('devices:open-camera', [id]),
+  closeCamera: () => call<void>('devices:close-camera', []),
+};
+
+const windowPicker: WindowPickerApi = {
+  windows: () => call<PickableWindow[]>('window-picker:windows', []),
+  confirm: (address) => call<void>('window-picker:confirm', [address]),
+  cancel: () => {
+    void call('window-picker:cancel', []);
+  },
+};
+
+// Every monitor gets an overlay to draw an area on, so there is none to pick first.
+const pickDisplay = (purpose: DisplayPickerPurpose): Promise<number | null | undefined> =>
+  purpose === 'area' ? Promise.resolve(undefined) : screenforgeBridge.pickDisplay(purpose);
+
+// Stills are too large to be sent with the news of them, so they are read from a file.
+const onStill = createSubscription<Omit<ScreenshotCaptureData, 'png'> & { file: string }>(
+  'screenshot:captured',
+);
+const onScreenshotCaptured: ScreenforgeAPI['onScreenshotCaptured'] = (cb) =>
+  onStill(({ file, ...capture }) => {
+    void (async () => {
+      const reply = await fetch(createScreenforgeFileUrl(file));
+      const png = new Uint8Array(await reply.arrayBuffer());
+      void call('screenshot:read', [file]);
+      cb({ ...capture, windowTitle: capture.windowTitle ?? undefined, png });
+    })().catch((error: unknown) => console.error('[screenshot:captured]', error));
+  });
+
 watchPlayers();
+watchDrags((x, y) => call('app:drag-window', [x, y]));
 
 window.screenforge = {
   ...screenforgeBridge,
@@ -65,6 +110,14 @@ window.screenforge = {
     ((await screenforgeBridge.getProjects()) as StoredProjectLike[]).map(normalizeSavedProject),
   saveProject: async (project: SavedProject) =>
     normalizeSavedProject(await screenforgeBridge.saveProject(normalizeSavedProject(project))),
+  nativeDevices,
+  pickDisplay,
+  pickWindow: () => call<string | null>('window-picker:open', []),
+  windowPicker,
+  cameraPicture: (seen: number) =>
+    call<{ number: number; jpeg: string } | null>('camera-preview:picture', [seen]),
+  onPauseRequested: createVoidSubscription('recording:pause-requested'),
+  onScreenshotCaptured,
   renderProject: (request: NativeExportRequest) => call<ExportResult>('export:render', [request]),
   consumeWhatsNewOnLaunch,
   getPathForFile,

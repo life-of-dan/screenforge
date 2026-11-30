@@ -1,7 +1,7 @@
 //! What Hyprland knows: monitors, windows and where the pointer is.
 //!
-//! Everything here reads Hyprland's IPC socket. Nothing speaks a Wayland protocol or changes the
-//! session, so a mistake can give a wrong answer but not end the session.
+//! Everything here goes through Hyprland's IPC socket, and only `focus` changes anything. Nothing
+//! speaks a Wayland protocol, so a mistake can give a wrong answer but not end the session.
 
 mod ipc;
 mod model;

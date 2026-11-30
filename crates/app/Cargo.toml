@@ -24,13 +24,18 @@ tauri-build = { version = "2", features = [] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+screenforge-capture.workspace = true
 screenforge-captions.workspace = true
 screenforge-core.workspace = true
+screenforge-hypr.workspace = true
 screenforge-media.workspace = true
 screenforge-render.workspace = true
+base64 = "0.22"
 getrandom = "0.3"
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 percent-encoding = "2"
+png = "0.18"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
@@ -39,6 +44,7 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The one Tauri is built on.
 gtk = "0.18"
+gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 
 [dev-dependencies]
 tempfile.workspace = true

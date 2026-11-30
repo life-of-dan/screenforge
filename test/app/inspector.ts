@@ -16,18 +16,32 @@ export class Page {
     private readonly target: string,
   ) {}
 
-  static async open(address: string, seconds = 30): Promise<Page> {
+  /** The app's window, or the one that shows the page with a `#hash`. */
+  static async open(address: string, hash = '', seconds = 30): Promise<Page> {
     for (let attempt = 0; attempt < seconds * 4; attempt++) {
-      const list = await fetch(`http://${address}/`)
-        .then((response) => response.text())
-        .catch(() => '');
-      const path = /\/socket\/\d+\/\d+\/WebPage/.exec(list)?.[0];
+      const path = (await Page.list(address)).get(hash);
       if (path) {
         return Page.connect(`ws://${address}${path}`);
       }
       await sleep(250);
     }
-    throw new Error('the app opened no page');
+    throw new Error(`the app opened no page${hash && ` #${hash}`}`);
+  }
+
+  /** The pages there are, by their hashes, and where to reach them. */
+  static async list(address: string): Promise<Map<string, string>> {
+    const list = await fetch(`http://${address}/`)
+      .then((response) => response.text())
+      .catch(() => '');
+    const pages = new Map<string, string>();
+    for (const row of list.split('<tr').slice(1)) {
+      const path = /\/socket\/\d+\/\d+\/WebPage/.exec(row)?.[0];
+      const url = /tauri:\/\/localhost[^<"\s]*/.exec(row)?.[0] ?? '';
+      if (path) {
+        pages.set(url.split('#')[1] ?? '', path);
+      }
+    }
+    return pages;
   }
 
   private static connect(url: string): Promise<Page> {

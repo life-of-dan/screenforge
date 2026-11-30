@@ -23,7 +23,7 @@ const NO_DRAG = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
 const DragStrip = ({ children }: { children?: React.ReactNode }) => (
   <div
-    className="flex h-9 shrink-0 items-center gap-2 px-3"
+    className="app-drag flex h-9 shrink-0 items-center gap-2 px-3"
     style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
   >
     {children}

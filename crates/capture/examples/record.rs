@@ -47,7 +47,7 @@ fn main() -> Result<()> {
             }),
             fps: 60.0,
             refresh,
-            output,
+            output: output.clone(),
             microphone: if has("sound") {
                 let found = screenforge_capture::sound::microphones()?;
                 println!("microphones: {}", found.len());
@@ -60,6 +60,18 @@ fn main() -> Result<()> {
                 None
             },
             playing: has("sound"),
+            camera: if has("camera") {
+                let found = screenforge_capture::camera::cameras();
+                let camera = screenforge_capture::camera::Camera::open(
+                    &found.first().context("no camera")?.id,
+                )?;
+                Some((
+                    std::sync::Arc::new(camera),
+                    output.with_extension("camera.mp4"),
+                ))
+            } else {
+                None
+            },
         },
         Some(hyprland),
     )?;

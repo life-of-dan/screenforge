@@ -855,6 +855,42 @@ export interface AreaSelectorStill {
 /** Global capture shortcuts that registered, as accelerators; one another app holds is missing. */
 export type RegisteredCaptureShortcuts = Partial<Record<CaptureShortcutAction, string>>;
 
+/** A microphone or camera. */
+export interface NativeDevice {
+  id: string;
+  label: string;
+}
+
+export interface NativeDevices {
+  microphones: () => Promise<NativeDevice[]>;
+  /** The one with that id, or the usual one. It is in the recording from then on. */
+  openMicrophone: (id: string | null) => Promise<{ id: string }>;
+  closeMicrophone: () => Promise<void>;
+  /** How loud the open microphone is, from 0 to 1, some times a second. */
+  onLevel: (cb: (level: number) => void) => () => void;
+  cameras: () => Promise<NativeDevice[]>;
+  openCamera: (id: string | null) => Promise<{ id: string }>;
+  closeCamera: () => Promise<void>;
+}
+
+/** A window an overlay covers, in the overlay's coordinates. */
+export interface PickableWindow {
+  address: string;
+  app: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowPickerApi {
+  /** Topmost first. */
+  windows: () => Promise<PickableWindow[]>;
+  confirm: (address: string) => Promise<void>;
+  cancel: () => void;
+}
+
 export interface ScreenforgeAPI {
   onPreloadProgress: (cb: (p: PreloadProgress) => void) => () => void;
   onUpdaterStateChanged: (cb: (state: UpdaterState) => void) => () => void;
@@ -914,6 +950,8 @@ export interface ScreenforgeAPI {
     hasEmbeddedAudio: boolean;
     filePath: string;
     areaCrop?: AreaCrop;
+    /** Rust app only: the camera's recording. */
+    cameraPath?: string | null;
   }>;
   pauseRecording: () => void;
   resumeRecording: () => void;
@@ -1069,6 +1107,16 @@ export interface ScreenforgeAPI {
   getPathForFile: (file: File) => string;
   /** Rust app only: where its media server serves local files from. */
   mediaBase?: string;
+  /** Rust app only: microphones and cameras, recorded by the app itself instead of the page. */
+  nativeDevices?: NativeDevices;
+  /** Rust app only: pick a window by pointing at it. Its source id, or null when cancelled. */
+  pickWindow?: () => Promise<string | null>;
+  /** Rust app only: for the overlays `pickWindow` opens. */
+  windowPicker?: WindowPickerApi;
+  /** Rust app only: the camera's picture after number `seen`, once there is one. */
+  cameraPicture?: (seen: number) => Promise<{ number: number; jpeg: string } | null>;
+  /** Rust app only: the pause shortcut was pressed. */
+  onPauseRequested?: (cb: () => void) => () => void;
   /** Rust app only: draws and writes the video. Reports through onExportProgress. */
   renderProject?: (request: NativeExportRequest) => Promise<ExportResult>;
   openCameraPreview: (deviceId: string | null) => void;

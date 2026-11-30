@@ -254,8 +254,12 @@ fn keep(assets: &Path, stem: &str, source: &Path) -> Result<PathBuf> {
     if source != kept {
         // Whole or not at all: an interrupted copy must not pass for the recording.
         let partial = assets.join(format!(".{name}.{}.tmp", std::process::id()));
-        fs::copy(source, &partial)
-            .and_then(|_| fs::rename(&partial, &kept))
+        let copied = match link(assets, source, &partial) {
+            true => Ok(()),
+            false => fs::copy(source, &partial).map(drop),
+        };
+        copied
+            .and_then(|()| fs::rename(&partial, &kept))
             .inspect_err(|_| {
                 let _ = fs::remove_file(&partial);
             })
@@ -263,6 +267,18 @@ fn keep(assets: &Path, stem: &str, source: &Path) -> Result<PathBuf> {
     }
     remove_others(assets, stem, Some(&name));
     Ok(kept)
+}
+
+/// Gives one of the app's own recordings a second name, which takes neither time nor room. What
+/// others keep elsewhere is theirs to change, so that is copied.
+fn link(assets: &Path, source: &Path, name: &Path) -> bool {
+    let own = assets
+        .ancestors()
+        .nth(2)
+        .zip(source.parent())
+        .is_some_and(|(data, folder)| folder == data.join("recordings"));
+    let _ = fs::remove_file(name);
+    own && fs::hard_link(source, name).is_ok()
 }
 
 /// Removes the copies of a recording but the one to keep.
@@ -501,5 +517,24 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_787), (2026, 11, 30));
         assert_eq!(timestamp().len(), "2026-01-01T00:00:00.000Z".len());
+    }
+
+    #[test]
+    fn the_apps_own_recordings_are_kept_without_copying() {
+        use std::os::unix::fs::MetadataExt;
+        let data = tempfile::tempdir().unwrap();
+        let assets = data.path().join("projects/assets");
+        let recordings = data.path().join("recordings");
+        for folder in [&assets, &recordings] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let links = |source: &Path, stem: &str| {
+            fs::write(source, "video").unwrap();
+            let kept = keep(&assets, stem, source).unwrap();
+            assert_eq!(fs::read(&kept).unwrap(), b"video");
+            fs::metadata(kept).unwrap().nlink()
+        };
+        assert_eq!(links(&recordings.join("a.mp4"), "a"), 2);
+        assert_eq!(links(&data.path().join("b.mp4"), "b"), 1);
     }
 }

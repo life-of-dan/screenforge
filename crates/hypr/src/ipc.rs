@@ -80,6 +80,26 @@ impl Hyprland {
             .find(|window| window.address == address))
     }
 
+    /// Brings a window to the front, with the keyboard.
+    pub fn focus(&self, address: &str) -> Result<()> {
+        let digits = address.strip_prefix("0x").unwrap_or(address);
+        // It becomes part of a command.
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            bail!("\"{address}\" is not a window's address");
+        }
+        // Hyprland 0.55 and later run Lua; those before it, words of their own.
+        let ways = [
+            format!("dispatch hl.dsp.focus({{window='address:0x{digits}'}})"),
+            format!("dispatch focuswindow address:0x{digits}"),
+        ];
+        for way in ways {
+            if self.request(&way)?.trim() == "ok" {
+                return Ok(());
+            }
+        }
+        bail!("Hyprland did not focus the window")
+    }
+
     /// The keyboard whose layout counts.
     pub fn keyboard(&self) -> Result<Option<Keyboard>> {
         #[derive(serde::Deserialize)]
@@ -147,6 +167,17 @@ mod tests {
             (keyboard.layout.as_str(), keyboard.options.as_str()),
             ("de", "ctrl:nocaps")
         );
+    }
+
+    #[test]
+    fn only_an_address_is_put_in_a_command() {
+        let (_dir, hyprland) = answering("ok");
+        assert!(hyprland.focus("0x56aF").is_ok());
+        for bad in ["", "0x", "0x1'})", "1 2", "window"] {
+            assert!(hyprland.focus(bad).is_err(), "{bad}");
+        }
+        let (_dir, hyprland) = answering("error: no");
+        assert!(hyprland.focus("0x1").is_err());
     }
 
     #[test]

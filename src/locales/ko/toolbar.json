@@ -11,6 +11,8 @@
   "displayUnavailable": "선택한 디스플레이를 더 이상 사용할 수 없습니다. 다시 시도해 디스플레이를 선택하세요.",
   "window": "창",
   "windowPickOnRecord": "창: 녹화를 시작할 때 앱을 선택합니다",
+  "windowPick": "화면에서 창 선택",
+  "windowPick_hint": "창을 클릭하여 선택하세요. Esc를 누르면 취소됩니다",
   "noWindows_title": "사용 가능한 창이 없습니다",
   "noWindows_desc": "녹화하려는 창을 열면 여기에 나타납니다.",
   "noCameras_title": "카메라를 찾을 수 없습니다",

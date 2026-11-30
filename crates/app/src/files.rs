@@ -94,7 +94,7 @@ pub fn save_music(context: &Context, call: &Call) -> Result<Value> {
     Ok(json!({ "filePath": path, "duration": duration }))
 }
 
-fn png(bytes: &[u8]) -> Result<&[u8]> {
+pub fn png(bytes: &[u8]) -> Result<&[u8]> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         bail!("Not a PNG image");
     }
@@ -132,11 +132,6 @@ fn save_new(folder: &Path, image: &[u8]) -> Result<PathBuf> {
     unreachable!("the names ran out")
 }
 
-pub fn copy_screenshot(_context: &Context, call: &Call) -> Result<Value> {
-    png(call.bytes(0)?)?;
-    bail!("Copying pictures is not in the Rust app yet; save it instead")
-}
-
 pub fn with_extension(name: &str, extension: &str) -> String {
     let dotted = format!(".{extension}");
     if name.to_ascii_lowercase().ends_with(&dotted) {
@@ -165,7 +160,7 @@ fn milliseconds() -> u128 {
         .map_or(0, |now| now.as_millis())
 }
 
-fn unique() -> Result<String> {
+pub fn unique() -> Result<String> {
     let mut random = [0_u8; 16];
     getrandom::fill(&mut random).map_err(|error| anyhow!("no randomness: {error}"))?;
     Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())

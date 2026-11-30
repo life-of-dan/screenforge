@@ -1,11 +1,8 @@
 //! The app's windows. Each is the same page with another `#hash`, as in the Electron app.
 
 use anyhow::Result;
-use serde_json::Value;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
-use crate::call::Call;
-use crate::router::Context;
 use crate::state::State;
 
 pub const MAIN: &str = "main";
@@ -13,19 +10,26 @@ pub const MAIN: &str = "main";
 pub fn open_main(app: &AppHandle, state: &State) -> Result<WebviewWindow> {
     // Hyprland draws its own borders, and a title bar inside them would be a second frame.
     let tiled = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
-    let address = serde_json::to_string(&state.media.base())?;
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Screenforge")
         .inner_size(1536.0, 960.0)
         .min_inner_size(960.0, 600.0)
         .decorations(!tiled)
-        .background_color(tauri::window::Color(5, 5, 7, 255))
+        .background_color(tauri::window::Color(5, 5, 7, 255));
+    Ok(page_of_the_app(builder, state)?.build()?)
+}
+
+/// What every window of the app has in common.
+pub fn page_of_the_app<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    state: &State,
+) -> Result<WebviewWindowBuilder<'a, Wry, AppHandle>> {
+    let address = serde_json::to_string(&state.media.base())?;
+    Ok(builder
         // Dropped files go to the page, which asks for their bytes.
         .disable_drag_drop_handler()
         .initialization_script(format!("window.__SCREENFORGE_MEDIA__ = {address};"))
-        .on_navigation(is_own_page)
-        .build()?;
-    Ok(window)
+        .on_navigation(is_own_page))
 }
 
 /// The windows show the app's pages and nothing else.
@@ -62,18 +66,6 @@ pub fn raise(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-}
-
-pub fn show_main(context: &Context, _call: &Call) -> Result<Value> {
-    raise(&context.app);
-    Ok(Value::Null)
-}
-
-pub fn hide_main(context: &Context, _call: &Call) -> Result<Value> {
-    if let Some(window) = context.app.get_webview_window(MAIN) {
-        window.minimize()?;
-    }
-    Ok(Value::Null)
 }
 
 #[cfg(test)]

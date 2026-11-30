@@ -5,10 +5,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
+use screenforge_capture::shortcuts::Shortcuts;
 use screenforge_core::{Library, Presets, Settings, paths};
 
 use crate::log::Log;
 use crate::media::MediaServer;
+use crate::stage::Stage;
+use crate::tray::AppTray;
 
 pub struct State {
     pub library: Library,
@@ -24,6 +27,9 @@ pub struct State {
     pub transcribing: Mutex<Option<Arc<AtomicBool>>>,
     /// What stops the export under way, and its name.
     pub exporting: Mutex<Option<(String, Arc<AtomicBool>)>>,
+    pub stage: Stage,
+    pub tray: Mutex<Option<ksni::blocking::Handle<AppTray>>>,
+    pub shortcuts: Mutex<Option<Shortcuts>>,
     /// Where the last file was picked.
     pub last_folder: Mutex<Option<PathBuf>>,
 }
@@ -63,6 +69,9 @@ impl State {
             ran_before,
             transcribing: Mutex::default(),
             exporting: Mutex::default(),
+            stage: Stage::default(),
+            tray: Mutex::default(),
+            shortcuts: Mutex::default(),
             last_folder: Mutex::default(),
         })
     }

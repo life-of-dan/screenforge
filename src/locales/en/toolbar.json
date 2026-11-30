@@ -11,6 +11,8 @@
   "displayUnavailable": "The display you picked isn't available anymore. Try again and pick a display.",
   "window": "Window",
   "windowPickOnRecord": "Window: you'll choose the app when recording starts",
+  "windowPick": "Pick a window on screen",
+  "windowPick_hint": "Click a window to choose it. Esc to cancel",
   "noWindows_title": "No windows available",
   "noWindows_desc": "Open a window you want to record and it will appear here.",
   "noCameras_title": "No cameras found",

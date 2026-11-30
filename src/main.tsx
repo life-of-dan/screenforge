@@ -40,7 +40,8 @@ if (
   hash === 'camera-preview' ||
   hash === 'area-selector' ||
   hash === 'area-selector-screenshot' ||
-  hash === 'display-picker'
+  hash === 'display-picker' ||
+  hash === 'window-picker'
 ) {
   document.body.classList.add('transparent-window');
 }

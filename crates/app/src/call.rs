@@ -23,6 +23,14 @@ struct Header {
 }
 
 impl Call {
+    /// One without arguments, as the app makes of itself.
+    pub fn nothing(channel: &str) -> Self {
+        Self {
+            channel: channel.to_owned(),
+            args: Vec::new(),
+        }
+    }
+
     pub fn unpack(message: &[u8]) -> Result<Self> {
         let (size, rest) = message
             .split_first_chunk::<4>()

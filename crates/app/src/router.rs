@@ -9,7 +9,10 @@ use tauri::{AppHandle, Emitter};
 
 use crate::call::Call;
 use crate::state::State;
-use crate::{captions, export, files, projects, system, windows};
+use crate::{
+    captions, export, files, notes, pickers, projects, recording, screenshot, sources, system,
+    toolbar,
+};
 
 /// What a handler works with.
 pub struct Context {
@@ -30,11 +33,13 @@ type Handler = fn(&Context, &Call) -> Result<Value>;
 
 /// Handlers run on threads of their own, so they may block.
 pub static ROUTES: &[(&str, Handler)] = &[
-    ("app:focus-window", system::nothing),
+    ("app:drag-window", notes::drag),
+    ("app:focus-window", sources::focus),
     ("app:get-app-version", system::version),
     ("app:get-log-file-path", system::log_path),
     ("app:get-startup-permission-statuses", system::permissions),
-    ("app:minimize-to-dock", windows::hide_main),
+    ("app:get-toolbar-layout", toolbar::layout),
+    ("app:minimize-to-dock", toolbar::put_away),
     ("app:open-external-url", system::open_url),
     // Linux has none of these: they ask macOS and Windows for permissions.
     ("app:open-system-settings", system::nothing),
@@ -46,18 +51,44 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("app:request-media-access", system::granted),
     ("app:request-screen-access", system::granted),
     ("app:save-screenshot", files::save_screenshot),
-    ("app:show-main", windows::show_main),
-    ("app:show-toolbar", system::no_recording),
+    (
+        "app:set-toolbar-mouse-interactivity",
+        toolbar::set_interactive,
+    ),
+    ("app:set-toolbar-shape", toolbar::set_shape),
+    ("app:set-toolbar-size", system::nothing),
+    ("app:set-toolbar-viewport", system::nothing),
+    ("app:show-main", toolbar::show_main),
+    ("app:show-toolbar", toolbar::show),
     ("app:system-warning", system::warn),
     ("app:write-diagnostic-log", system::write_log),
+    ("area-selector:cancel", pickers::cancel),
+    ("area-selector:confirm", pickers::confirm_area),
+    ("area-selector:get-still", system::nothing),
+    ("area-selector:open", pickers::area),
+    ("camera-preview:close", notes::close_camera),
+    ("camera-preview:get-device-id", system::nothing),
+    ("camera-preview:open", system::nothing),
+    ("camera-preview:picture", notes::camera_picture),
     ("capture-shortcuts:get", system::no_shortcuts),
+    ("capture-shortcuts:toolbar-recording", toolbar::set_busy),
     ("captions:cancel", captions::cancel),
     ("captions:export-srt", captions::export_srt),
     ("captions:model-status", captions::model_status),
     ("captions:transcribe", captions::transcribe),
+    ("devices:cameras", recording::cameras),
+    ("devices:close-camera", recording::close_camera),
+    ("devices:close-microphone", recording::close_microphone),
+    ("devices:microphones", recording::microphones),
+    ("devices:open-camera", recording::open_camera),
+    ("devices:open-microphone", recording::open_microphone),
     ("director:cancel-sign-in", system::nothing),
     ("director:get-account", system::signed_out),
     ("director:sign-out", system::nothing),
+    ("display-picker:cancel", pickers::cancel),
+    ("display-picker:confirm", pickers::confirm_display),
+    ("display-picker:get-target", pickers::display_target),
+    ("display-picker:open", pickers::display),
     ("export:cancel", export::cancel),
     ("export:file-exists", export::file_exists),
     ("export:get-stats", export::stats),
@@ -82,16 +113,37 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("presets:delete", projects::delete_preset),
     ("presets:get-all", projects::presets),
     ("presets:save", projects::save_preset),
-    ("recording:activate-append-mode", system::no_recording),
-    ("recording:clear-append-mode", system::nothing),
-    ("recording:get-append-mode", system::no),
-    ("recording:get-backend", system::no_backend),
+    ("recording:activate-append-mode", recording::activate_append),
+    ("recording:clear-append-mode", recording::clear_append),
+    ("recording:concat", recording::concat),
+    ("recording:discard", recording::discard),
+    ("recording:failed", recording::failed),
+    ("recording:finished", recording::finished),
+    ("recording:get-append-mode", recording::append),
+    ("recording:get-backend", recording::backend),
     (
         "recording:get-system-audio-support",
-        system::no_system_audio,
+        recording::system_audio,
     ),
-    ("screenshot:copy", files::copy_screenshot),
-    ("screenshot:take-area", system::no_recording),
+    ("recording:hide-toolbar", recording::under_way),
+    ("recording:pause", recording::pause),
+    ("recording:processing", recording::processing),
+    ("recording:reencode", recording::reencode),
+    ("recording:resume", recording::resume),
+    ("recording:start", recording::start),
+    ("recording:stop", recording::stop),
+    ("scene-overlay:close", notes::scenes_close),
+    ("scene-overlay:open", notes::scenes_open),
+    (
+        "scene-overlay:open-teleprompter-below",
+        notes::teleprompter_below,
+    ),
+    ("scene-overlay:resize", notes::scenes_resize),
+    ("scene-overlay:update-scene", notes::scene_changed),
+    ("screenshot:capture", screenshot::capture),
+    ("screenshot:copy", screenshot::copy),
+    ("screenshot:read", screenshot::read),
+    ("screenshot:take-area", screenshot::take_area_call),
     ("settings:get", projects::settings),
     ("settings:save", projects::save_settings),
     ("share:cancel", system::nothing),
@@ -99,20 +151,25 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("share:get-library", system::no_shares),
     ("share:get-state", system::no_share),
     ("share:refresh-library", system::no_shares),
+    ("sources:displays", sources::displays),
+    ("sources:get", sources::list),
+    ("sources:source-for-display", sources::for_display),
+    ("teleprompter:close", notes::teleprompter_close),
+    ("teleprompter:toggle", notes::toggle_teleprompter),
     ("updater:check-now", system::updater),
     ("updater:get-state", system::updater),
     ("whats-new:launch", system::launch),
+    ("window-picker:cancel", pickers::cancel),
+    ("window-picker:confirm", pickers::confirm_window),
+    ("window-picker:open", pickers::window),
+    ("window-picker:windows", pickers::windows_under),
 ];
 
 /// What the Electron app does and this one does not yet, by the start of its channels.
 pub static NOT_YET: &[(&str, &str)] = &[
-    ("app:get-toolbar-layout", "Recording"),
-    ("app:set-toolbar-", "Recording"),
-    ("area-selector:", "Recording"),
-    ("camera-preview:", "Recording"),
-    ("capture-shortcuts:toolbar-recording", "Recording"),
+    // The share dialog's, which Hyprland needs none of.
+    ("area-selector:open-on-still", "Picking in the share dialog"),
     ("director:sign-in", "Sharing"),
-    ("display-picker:", "Recording"),
     // The old exporter's, which renders in a page.
     ("export:c", "The old exporter"),
     ("export:init-muxer", "The old exporter"),
@@ -122,14 +179,14 @@ pub static NOT_YET: &[(&str, &str)] = &[
     ("export:write-", "The old exporter"),
     ("ffmpeg:install", "Installing FFmpeg"),
     ("onboarding:", "Onboarding"),
-    ("recording:concat", "Adding to a recording"),
-    ("recording:reencode", "Adding to a recording"),
-    ("recording:", "Recording"),
-    ("scene-overlay:", "Recording"),
-    ("screenshot:capture", "Recording"),
+    // Recorders in a page, which this app has none of.
+    ("recording:merge-audio", "Recording in a page"),
+    ("recording:save", "Recording in a page"),
     ("share:", "Sharing"),
-    ("sources:", "Recording"),
-    ("teleprompter:", "Recording"),
+    ("sources:end-share", "Picking in the share dialog"),
+    ("sources:pick-screen", "Picking in the share dialog"),
+    ("sources:screen-still", "Picking in the share dialog"),
+    ("sources:set-share-kind", "Picking in the share dialog"),
     ("updater:restart-to-apply-update", "Updating itself"),
     ("whats-new:consume-on-launch", "The main process's decision"),
 ];
@@ -214,11 +271,20 @@ mod tests {
     #[test]
     fn every_route_is_a_channel_and_is_there_once() {
         // Those only this app has.
-        let own = ["export:render", "whats-new:launch"];
+        let own = [
+            "app:drag-window",
+            "camera-preview:picture",
+            "devices:",
+            "export:render",
+            "screenshot:read",
+            "whats-new:launch",
+            "window-picker:",
+        ];
         let channels = channels();
         let mut seen = std::collections::HashSet::new();
         for (name, _) in ROUTES {
-            assert!(channels.contains(name) || own.contains(name), "{name}");
+            let ours = own.iter().any(|start| name.starts_with(start));
+            assert!(channels.contains(name) || ours, "{name}");
             assert!(seen.insert(name), "{name} is there twice");
         }
         assert!(handler("no:such").is_err());

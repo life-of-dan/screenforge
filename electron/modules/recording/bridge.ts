@@ -35,6 +35,7 @@ export const recordingBridge = {
       hasEmbeddedAudio: boolean;
       filePath: string;
       areaCrop?: AreaCrop;
+      cameraPath?: string | null;
     }
   >(CH.recording.STOP),
   getCaptureBackend: createInvokeBridge<[], CaptureBackend>(CH.recording.GET_BACKEND),

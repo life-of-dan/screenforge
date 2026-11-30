@@ -222,7 +222,7 @@ export const SceneOverlayWindow = () => {
         >
           {/* ── Header — drag zone covers the full row ──────────────── */}
           <div
-            className="flex w-full items-center gap-2.5 px-3.5 py-2.5"
+            className="app-drag flex w-full items-center gap-2.5 px-3.5 py-2.5"
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
           >
             <LiveDot />

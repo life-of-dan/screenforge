@@ -1,9 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export const CameraPreviewWindow = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // The Rust app reads the camera itself and has pictures to show.
+  const nextPicture = window.screenforge.cameraPicture;
+  const [picture, setPicture] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!nextPicture) {
+      return;
+    }
+    let live = true;
+    const show = async () => {
+      let seen = 0;
+      while (live) {
+        const next = await nextPicture(seen);
+        if (!next) {
+          return;
+        }
+        seen = next.number;
+        setPicture(`data:image/jpeg;base64,${next.jpeg}`);
+      }
+    };
+    show().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [nextPicture]);
+
+  useEffect(() => {
+    if (nextPicture) {
+      return;
+    }
     let stream: MediaStream | null = null;
     let cancelled = false;
 
@@ -43,9 +71,12 @@ export const CameraPreviewWindow = () => {
         videoRef.current.srcObject = null;
       }
     };
-  }, []);
+  }, [nextPicture]);
 
   useEffect(() => {
+    if (nextPicture) {
+      return;
+    }
     const onPointerDown = (e: PointerEvent) => {
       window.screenforge.writeDiagnosticLog('camera-preview.pointerdown', {
         clientX: e.clientX,
@@ -79,14 +110,20 @@ export const CameraPreviewWindow = () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('mousedown', onMouseDown);
     };
-  }, []);
+  }, [nextPicture]);
 
   return (
     <div
       className="app-drag relative h-screen w-screen overflow-hidden bg-[#0b0b10]/85"
       style={{ borderRadius: 66 }}
     >
-      <video ref={videoRef} autoPlay muted playsInline className="h-full w-full object-cover" />
+      {nextPicture ? (
+        picture && (
+          <img src={picture} alt="" draggable={false} className="h-full w-full object-cover" />
+        )
+      ) : (
+        <video ref={videoRef} autoPlay muted playsInline className="h-full w-full object-cover" />
+      )}
     </div>
   );
 };

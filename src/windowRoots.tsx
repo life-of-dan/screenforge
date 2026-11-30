@@ -43,6 +43,10 @@ export async function loadWindowRoot(hash: string): Promise<ReactNode> {
       const { DisplayPicker } = await import('./components/DisplayPicker/DisplayPicker');
       return <DisplayPicker />;
     }
+    case 'window-picker': {
+      const { WindowPicker } = await import('./components/WindowPicker/WindowPicker');
+      return <WindowPicker />;
+    }
     case 'area-selector':
     case 'area-selector-screenshot':
     case 'area-selector-still':

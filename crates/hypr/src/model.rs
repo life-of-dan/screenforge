@@ -78,6 +78,8 @@ pub struct Monitor {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub model: String,
     /// The position is logical, the size is in pixels before scale and rotation.
     pub x: f64,
     pub y: f64,
@@ -96,6 +98,15 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// What to call it.
+    pub fn label(&self) -> String {
+        if self.model.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} ({})", self.model, self.name)
+        }
+    }
+
     /// Where it sits on the desktop, in logical coordinates.
     pub fn area(&self) -> Rect {
         let scale = if self.scale > 0.0 { self.scale } else { 1.0 };

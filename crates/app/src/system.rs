@@ -28,22 +28,6 @@ pub fn permissions(_context: &Context, _call: &Call) -> Result<Value> {
     }))
 }
 
-pub fn no_recording(context: &Context, _call: &Call) -> Result<Value> {
-    notify(
-        context,
-        "Recording is not in the Rust app yet. Import a video, or record with the Electron app.",
-    );
-    Ok(Value::Null)
-}
-
-pub fn no_backend(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!("unsupported"))
-}
-
-pub fn no_system_audio(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({ "supported": false, "reason": "linux-not-supported" }))
-}
-
 pub fn no_shortcuts(_context: &Context, _call: &Call) -> Result<Value> {
     Ok(json!({}))
 }
@@ -112,7 +96,7 @@ pub fn warn(context: &Context, call: &Call) -> Result<Value> {
     Ok(Value::Null)
 }
 
-fn notify(context: &Context, message: &str) {
+pub fn notify(context: &Context, message: &str) {
     context.state.log.info(&format!("[notice] {message}"));
     let shown = notify_rust::Notification::new()
         .appname("Screenforge")

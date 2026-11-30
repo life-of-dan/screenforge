@@ -15,6 +15,7 @@ use screenforge_hypr::{Hyprland, Point, PointerTracker, Rect};
 use screenforge_media::{Ffmpeg, RecordPlan, Recorder, Samples};
 use serde::Serialize;
 
+use crate::camera::{self, Camera};
 use crate::clock::{self, Nanos, SECOND, Timeline};
 use crate::frames::{Ended, Frames, Picture};
 use crate::gpu::{Converter, Slot};
@@ -33,6 +34,8 @@ const BLOCK: Nanos = 20_000_000;
 const POINTER_RATE: f64 = 120.0;
 /// How often a recorded window's place is looked at.
 const WINDOW_CHECK: Duration = Duration::from_millis(50);
+/// F9, in evdev.
+const STOP_KEY: u32 = 67;
 /// What memory allows: some hours of constant moving.
 const MOST_EVENTS: usize = 1_000_000;
 
@@ -50,6 +53,8 @@ pub struct Plan {
     pub microphone: Option<Arc<Mutex<Listener>>>,
     /// Whether to record what the computer plays.
     pub playing: bool,
+    /// A camera to record too, and where to.
+    pub camera: Option<(Arc<Camera>, PathBuf)>,
 }
 
 /// What happened, as projects keep it.
@@ -121,6 +126,7 @@ pub struct Finished {
     /// Where the window was, when it was a window.
     pub bounds: Option<Vec<Bounds>>,
     pub has_sound: bool,
+    pub camera: Option<PathBuf>,
     pub pictures: u64,
     /// How many pictures were skipped for lack of time.
     pub late: u64,
@@ -148,11 +154,13 @@ pub struct Recording {
     encoder: Option<Recorder>,
     encode: Option<JoinHandle<Result<u64>>>,
     listen: Option<JoinHandle<Result<()>>>,
+    film: Option<JoinHandle<Result<()>>>,
     noted: Receiver<Noted>,
     moved: Receiver<(Nanos, Rect)>,
     follow_stop: Arc<AtomicBool>,
     followers: Vec<JoinHandle<()>>,
     watcher: Option<Watcher>,
+    stop_pressed: Arc<AtomicBool>,
     started: f64,
     plan: Outline,
     blind: Option<String>,
@@ -175,6 +183,7 @@ struct Outline {
     place: Rect,
     is_window: bool,
     has_sound: bool,
+    filmed: Option<PathBuf>,
 }
 
 impl Recording {
@@ -197,6 +206,7 @@ impl Recording {
         let mut stopping = StopOnDrop(Some(Arc::clone(&follow_stop)));
         let mut followers = Vec::new();
         let mut watcher = None;
+        let stop_pressed = Arc::new(AtomicBool::new(false));
         let mut blind = None;
         if let Some(hyprland) = hyprland {
             let window = match &plan.target {
@@ -204,7 +214,7 @@ impl Recording {
                 Target::Screen(_) => None,
             };
             followers = follow(&hyprland, window, &note, moves, &follow_stop)?;
-            match watch(&hyprland, note) {
+            match watch(&hyprland, note, &stop_pressed) {
                 Ok(watching) => watcher = Some(watching),
                 Err(error) => blind = Some(format!("{error:#}")),
             }
@@ -270,6 +280,24 @@ impl Recording {
             }
             None => None,
         };
+        let filmed = plan.camera.as_ref().map(|(_, output)| output.clone());
+        let film = match plan.camera {
+            Some((camera, output)) => {
+                let (timeline, end) = (Arc::clone(&timeline), Arc::clone(&end));
+                Some(threads::spawn("sf-film", Role::Pipeline, move || {
+                    let recorder = ffmpeg.record(&RecordPlan {
+                        output,
+                        width: camera::SIZE.0,
+                        height: camera::SIZE.1,
+                        fps: camera::FPS,
+                        encoder,
+                        sound: None,
+                    })?;
+                    film(&camera, recorder, &timeline, &end)
+                })?)
+            }
+            None => None,
+        };
         stopping.0 = None;
 
         Ok(Self {
@@ -280,16 +308,19 @@ impl Recording {
             encoder: Some(recorder),
             encode: Some(encode),
             listen,
+            film,
             noted,
             moved,
             follow_stop,
             followers,
             watcher,
+            stop_pressed,
             plan: Outline {
                 output: plan.output,
                 place: plan.place,
                 is_window: matches!(plan.target, Target::Window(_)),
                 has_sound,
+                filmed,
             },
             blind,
         })
@@ -301,6 +332,11 @@ impl Recording {
 
     pub fn resume(&self) {
         lock(&self.timeline).resume(clock::now());
+    }
+
+    /// Whether the key that stops recordings was pressed, since this was last asked.
+    pub fn stop_pressed(&self) -> bool {
+        self.stop_pressed.swap(false, Ordering::Relaxed)
     }
 
     /// Why it can go on no longer, once it cannot.
@@ -326,6 +362,11 @@ impl Recording {
     /// Ends it now and waits for the file.
     pub fn stop(mut self) -> Result<Finished> {
         let written = self.end_now();
+        // A camera that failed is not worth the recording.
+        let filmed = match self.film.take().map(JoinHandle::join) {
+            Some(Ok(Ok(()))) => self.plan.filmed.clone(),
+            _ => None,
+        };
         let events = self.events();
         let late = self.frames.late();
         let pictures = match written {
@@ -355,6 +396,7 @@ impl Recording {
             place: self.plan.place,
             bounds,
             has_sound: self.plan.has_sound,
+            camera: filmed,
             pictures,
             late,
             blind: self.blind.take(),
@@ -364,7 +406,11 @@ impl Recording {
     /// Ends it and removes the file.
     pub fn discard(mut self) {
         let _ = self.end_now();
-        let _ = std::fs::remove_file(&self.plan.output);
+        let _ = self.film.take().map(JoinHandle::join);
+        let files = [Some(&self.plan.output), self.plan.filmed.as_ref()];
+        for file in files.into_iter().flatten() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     /// Ends every thread and waits for the encoder.
@@ -598,6 +644,40 @@ fn mix(
     Ok(())
 }
 
+/// Hands an encoder the camera's picture for each step of time.
+fn film(
+    camera: &Camera,
+    mut recorder: Recorder,
+    timeline: &Mutex<Timeline>,
+    end: &Mutex<Option<Nanos>>,
+) -> Result<()> {
+    let mut pipe = recorder
+        .pictures
+        .take()
+        .context("FFmpeg takes no pictures")?;
+    for index in 0_u64.. {
+        let place = (index as f64 * SECOND as f64 / camera::FPS) as Nanos;
+        let at = loop {
+            let ended = *lock(end);
+            let at = lock(timeline).when(place);
+            match (at, ended) {
+                (Some(at), Some(end)) if at > end => break None,
+                (Some(at), _) => break Some(at),
+                (None, Some(_)) => break None,
+                (None, None) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        let Some(at) = at else { break };
+        clock::sleep_until(at);
+        if let Some(picture) = camera.at(clock::now()) {
+            pipe.write_all(&picture)
+                .context("the camera's encoder stopped")?;
+        }
+    }
+    drop(pipe);
+    recorder.finish()
+}
+
 /// Follows the pointer and, when a window is recorded, where that is.
 fn follow(
     hyprland: &Hyprland,
@@ -648,10 +728,15 @@ fn follow(
 }
 
 /// Notes clicks, scrolls and keys.
-fn watch(hyprland: &Hyprland, note: Sender<Noted>) -> Result<Watcher> {
+fn watch(
+    hyprland: &Hyprland,
+    note: Sender<Noted>,
+    stop_pressed: &Arc<AtomicBool>,
+) -> Result<Watcher> {
     let layout = hyprland.keyboard().ok().flatten().unwrap_or_default();
     let taps = hyprland.taps().unwrap_or(true);
     let hyprland = hyprland.clone();
+    let stop_pressed = Arc::clone(stop_pressed);
     // Made on the thread that uses it.
     let mut keyboard = None;
     Watcher::start(taps, move |Happening { at, what }| {
@@ -668,6 +753,15 @@ fn watch(hyprland: &Hyprland, note: Sender<Noted>) -> Result<Watcher> {
                 let mut event = Event::new("scroll").at(place);
                 (event.delta_x, event.delta_y) = (Some(x), Some(y));
                 event
+            }
+            What::Key {
+                code: STOP_KEY,
+                down,
+            } => {
+                if down {
+                    stop_pressed.store(true, Ordering::Relaxed);
+                }
+                return;
             }
             What::Key { code, down } => {
                 let Some(keyboard) = keyboard

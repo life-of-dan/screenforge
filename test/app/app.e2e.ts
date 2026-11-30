@@ -254,7 +254,7 @@ async function tryIt(page: Page): Promise<void> {
   const missing = await page.run<string>(
     `window.screenforge.startRecording('screen:0', null).then(() => 'it started', (error) => error.message)`,
   );
-  check('what is missing says so', missing === 'Recording is not in the Rust app yet', missing);
+  check('recording elsewhere says what it needs', missing === 'Recording needs Hyprland', missing);
 }
 
 prepare();

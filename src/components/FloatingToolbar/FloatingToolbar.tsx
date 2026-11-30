@@ -19,6 +19,7 @@ import {
   IconScript,
   IconCrop,
   IconCamera,
+  IconPointer,
 } from 'src/lib/icons';
 import {
   WAYLAND_PICKED_SCREEN_ID,
@@ -53,6 +54,7 @@ import type {
   RegisteredCaptureShortcuts,
   RecordingCaptureSource,
   SelectedArea,
+  NativeDevice,
 } from '../../types/index';
 import { displaySurfaceOf } from '../../lib/recording/captureSource';
 import { FloatingToolbarMic } from './_components/FloatingToolbarMic';
@@ -310,6 +312,11 @@ function getWindowSourceRelevance(source: DesktopSource): number {
   return score;
 }
 
+/** A device of the Rust app's, as the browser would list it. */
+function asMediaDevice({ id, label }: NativeDevice, kind: MediaDeviceKind): MediaDeviceInfo {
+  return { deviceId: id, label, kind, groupId: '', toJSON: () => ({ id, label }) };
+}
+
 /** A global shortcut beside a tooltip label, styled like the editor's hotkey hints. */
 const ShortcutHint = ({ accelerator }: { accelerator?: string }) =>
   accelerator ? (
@@ -318,6 +325,8 @@ const ShortcutHint = ({ accelerator }: { accelerator?: string }) =>
 
 export const FloatingToolbar = () => {
   const { t } = useTranslation('toolbar');
+  // The Rust app records microphones and cameras itself.
+  const devices = window.screenforge.nativeDevices;
   const [tab, setTab] = useState<SourceTab>('display');
   // One source picker serves both: Video records it, Screenshot grabs a still.
   const [captureMode, setCaptureMode] = useState<'video' | 'photo'>('video');
@@ -667,12 +676,26 @@ export const FloatingToolbar = () => {
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
     micStreamRef.current = null;
     stopAnalyserLoop();
-  }, [stopAnalyserLoop]);
+    void devices?.closeMicrophone().catch(() => undefined);
+  }, [devices, stopAnalyserLoop]);
+
+  useEffect(
+    () =>
+      devices?.onLevel((level) => {
+        micLevelRef.current = level;
+        if (recordStateRef.current === 'idle') {
+          setMicLevel((prev) => (Math.abs(prev - level) < 0.02 ? prev : level));
+        }
+      }),
+    [devices],
+  );
 
   const refreshMicDevices = useCallback(async () => {
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const audioInputs = devices.filter((device) => device.kind === 'audioinput');
+      const found = devices
+        ? (await devices.microphones()).map((device) => asMediaDevice(device, 'audioinput'))
+        : await navigator.mediaDevices.enumerateDevices();
+      const audioInputs = found.filter((device) => device.kind === 'audioinput');
       setMicDevices(audioInputs);
 
       if (audioInputs.length === 0) {
@@ -693,12 +716,14 @@ export const FloatingToolbar = () => {
       setMicDevices([]);
       setSelectedMicId(null);
     }
-  }, []);
+  }, [devices]);
 
   const refreshCameraDevices = useCallback(async () => {
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = devices.filter((device) => device.kind === 'videoinput');
+      const found = devices
+        ? (await devices.cameras()).map((device) => asMediaDevice(device, 'videoinput'))
+        : await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = found.filter((device) => device.kind === 'videoinput');
       setCameraDevices(videoInputs);
 
       if (videoInputs.length === 0) {
@@ -719,7 +744,7 @@ export const FloatingToolbar = () => {
       setCameraDevices([]);
       setSelectedCameraId(null);
     }
-  }, []);
+  }, [devices]);
 
   const ensureRecordingStartPermissions = useCallback(async (): Promise<boolean> => {
     try {
@@ -778,6 +803,12 @@ export const FloatingToolbar = () => {
           setMicEnabled(false);
           return false;
         }
+        if (devices) {
+          setSelectedMicId((await devices.openMicrophone(deviceId)).id);
+          setMicEnabled(true);
+          void refreshMicDevices();
+          return true;
+        }
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -816,14 +847,15 @@ export const FloatingToolbar = () => {
         return false;
       }
     },
-    [ensureRendererMediaAccess, refreshMicDevices, startAnalyserLoop, stopMicStream, t],
+    [devices, ensureRendererMediaAccess, refreshMicDevices, startAnalyserLoop, stopMicStream, t],
   );
 
   const stopCameraPreview = useCallback(() => {
     cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
     cameraStreamRef.current = null;
     window.screenforge.closeCameraPreview();
-  }, []);
+    void devices?.closeCamera().catch(() => undefined);
+  }, [devices]);
 
   const startCameraPreview = useCallback(
     async (deviceId: string | null, fallbackToDefault = true): Promise<boolean> => {
@@ -832,6 +864,12 @@ export const FloatingToolbar = () => {
         if (!hasPermission) {
           setCameraEnabled(false);
           return false;
+        }
+        if (devices) {
+          setSelectedCameraId((await devices.openCamera(deviceId)).id);
+          setCameraEnabled(true);
+          void refreshCameraDevices();
+          return true;
         }
 
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -874,7 +912,7 @@ export const FloatingToolbar = () => {
         return false;
       }
     },
-    [ensureRendererMediaAccess, refreshCameraDevices, stopCameraPreview, t],
+    [devices, ensureRendererMediaAccess, refreshCameraDevices, stopCameraPreview, t],
   );
 
   useEffect(() => {
@@ -926,6 +964,14 @@ export const FloatingToolbar = () => {
       handleStopEvent();
     });
   }, []);
+
+  const handlePauseEvent = useEffectEvent(() => {
+    if (recordState === 'recording' || recordState === 'paused') {
+      handlePause();
+    }
+  });
+
+  useEffect(() => window.screenforge.onPauseRequested?.(() => handlePauseEvent()), []);
 
   // The recorded display was unplugged (or switched off) mid-recording: stop
   // and keep what was captured, and say why instead of failing silently.
@@ -1313,6 +1359,20 @@ export const FloatingToolbar = () => {
     return captureBackendRef.current === 'wayland-portal' && isSavingRecording;
   }
 
+  /** Rust app: the window pointed at on the screen. Null when none was. */
+  async function pickWindowOnScreen(): Promise<DesktopSource | null> {
+    const id = await window.screenforge.pickWindow?.().catch(() => null);
+    if (!id) {
+      return null;
+    }
+    const found = await window.screenforge.getSources();
+    const picked = found.find((source) => source.id === id) ?? null;
+    setSources(found);
+    setSelectedSource(picked);
+    setTab('window');
+    return picked;
+  }
+
   async function handleRecordClick() {
     if (pickingShareRef.current || !captureBackendKnownRef.current || waylandStopPending()) {
       return;
@@ -1329,6 +1389,14 @@ export const FloatingToolbar = () => {
 
       const hasRecordingPermissions = await ensureRecordingStartPermissions();
       if (!hasRecordingPermissions) {
+        return;
+      }
+      if (
+        tab === 'window' &&
+        !selectedSource &&
+        window.screenforge.pickWindow &&
+        !(await pickWindowOnScreen())
+      ) {
         return;
       }
       if (
@@ -1412,7 +1480,10 @@ export const FloatingToolbar = () => {
     }
     cameraRecorderRef.current = null;
     cameraChunksRef.current = [];
-    stopCameraPreview();
+    // The Rust app's camera stays open for the next recording.
+    if (!devices) {
+      stopCameraPreview();
+    }
 
     discardWaylandPortalCapture();
 
@@ -1491,7 +1562,9 @@ export const FloatingToolbar = () => {
       // jump to the end as soon as video.ended fires.
       const duration = durationMs > 0 ? durationMs / 1000 : elapsed;
       const audioPath = micResult.status === 'fulfilled' ? micResult.value : null;
-      const cameraPath = cameraResult.status === 'fulfilled' ? cameraResult.value : null;
+      const cameraPath =
+        videoResult.value.cameraPath ??
+        (cameraResult.status === 'fulfilled' ? cameraResult.value : null);
 
       if (micResult.status === 'rejected') {
         console.error('[audio] mic stop failed:', micResult.reason);
@@ -1994,7 +2067,8 @@ export const FloatingToolbar = () => {
     const measure = () => {
       const rects: ToolbarShapeRect[] = [];
 
-      if (recordState !== 'idle') {
+      // The Rust app's shape does not clip drawing, and its toolbar can stay while recording.
+      if (recordState !== 'idle' && !devices) {
         // Countdown draws the full-screen area dim overlay, and shape clips
         // drawing as well as input. During actual recording the window is
         // hidden anyway (tray mode), so the full shape is inert.
@@ -2032,7 +2106,7 @@ export const FloatingToolbar = () => {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [layout, recordState]);
+  }, [devices, layout, recordState]);
 
   // 'window' layout: keep the window just big enough for the pill and whatever menu or tooltip
   // is open below it. Measured every frame (cheap: a few rects) so a menu never shows clipped.
@@ -2384,8 +2458,14 @@ export const FloatingToolbar = () => {
                           avoidCollisions={!asWindow}
                           sideOffset={10}
                           align="center"
-                          className="min-w-[240px] max-h-56"
+                          className={cn('min-w-[240px]', devices ? 'max-h-96' : 'max-h-56')}
                         >
+                          {window.screenforge.pickWindow && (
+                            <DropdownMenuItem onSelect={() => void pickWindowOnScreen()}>
+                              <IconPointer size={14} className="shrink-0" />
+                              <span className="truncate">{t('windowPick')}</span>
+                            </DropdownMenuItem>
+                          )}
                           {sourcesLoading ? (
                             <div className="flex items-center justify-center py-8">
                               <Spinner className="size-4 text-sf-border fill-sf-primary" />
@@ -2415,6 +2495,13 @@ export const FloatingToolbar = () => {
                                   selectedSource?.id === src.id ? 'bg-[#17171c] font-medium' : ''
                                 }
                               >
+                                {src.thumbnail && devices && (
+                                  <img
+                                    src={src.thumbnail}
+                                    alt=""
+                                    className="h-9 w-14 shrink-0 rounded-sm object-cover"
+                                  />
+                                )}
                                 {src.appIcon && (
                                   <img
                                     src={src.appIcon}

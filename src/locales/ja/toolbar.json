@@ -11,6 +11,8 @@
   "displayUnavailable": "選択したディスプレイは利用できなくなりました。もう一度ディスプレイを選択してください。",
   "window": "ウィンドウ",
   "windowPickOnRecord": "ウィンドウ：録画開始時にアプリを選びます",
+  "windowPick": "画面上のウィンドウを選択",
+  "windowPick_hint": "ウィンドウをクリックして選択します。Escでキャンセル",
   "noWindows_title": "利用可能なウィンドウがありません",
   "noWindows_desc": "録画したいウィンドウを開くとここに表示されます。",
   "noCameras_title": "カメラが見つかりません",

@@ -11,6 +11,8 @@
   "displayUnavailable": "A tela escolhida não está mais disponível. Tente novamente e escolha uma tela.",
   "window": "Janela",
   "windowPickOnRecord": "Janela: você escolhe o app ao começar a gravar",
+  "windowPick": "Escolher uma janela na tela",
+  "windowPick_hint": "Clique em uma janela para escolhê-la. Esc para cancelar",
   "noWindows_title": "Nenhuma janela disponível",
   "noWindows_desc": "Abra uma janela que deseja gravar e ela aparecerá aqui.",
   "noCameras_title": "Nenhuma câmera encontrada",

@@ -11,6 +11,8 @@
   "displayUnavailable": "L'écran choisi n'est plus disponible. Réessayez et choisissez un écran.",
   "window": "Fenêtre",
   "windowPickOnRecord": "Fenêtre : vous choisirez l'app au début de l'enregistrement",
+  "windowPick": "Choisir une fenêtre à l’écran",
+  "windowPick_hint": "Cliquez sur une fenêtre pour la choisir. Échap pour annuler",
   "noWindows_title": "Aucune fenêtre disponible",
   "noWindows_desc": "Ouvrez une fenêtre que vous souhaitez enregistrer et elle apparaîtra ici.",
   "noCameras_title": "Aucune caméra trouvée",

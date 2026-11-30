@@ -1,14 +1,15 @@
 //! FFmpeg, as processes: one reads the recording, one writes the video.
 
 use std::ffi::OsString;
-use std::io::{PipeWriter, Read};
+use std::io::{PipeReader, PipeWriter, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
 use screenforge_core::project::{MediaSegment, Project};
+use serde::Deserialize;
 use serde_json::Value;
 
 /// How a recording stores color.
@@ -310,6 +311,103 @@ impl Ffmpeg {
         })
     }
 
+    /// Writes two recordings as one, the second fitted to the first.
+    pub fn join(&self, plan: &Joined) -> Result<()> {
+        let (first, second) = (self.probe(&plan.first)?, self.probe(&plan.second)?);
+        let encoder = self.encoder()?;
+        let mut command = self.command();
+        command.args(device_arguments(encoder));
+        for file in [&plan.first, &plan.second] {
+            command.args(["-hwaccel", "auto", "-i"]).arg(file);
+        }
+        command.args([
+            "-filter_complex",
+            &join_filter(plan, &first, &second, encoder),
+        ]);
+        command.args(["-map", "[video]", "-map", "[audio]"]);
+        command
+            .args(["-c:v", encoder])
+            .args(live_arguments(encoder));
+        command.args(["-g", "60", "-bf", "0", "-c:a", "aac", "-b:a", "192k"]);
+        command
+            .args(["-movflags", "+faststart", "-y"])
+            .arg(&plan.output);
+        self.finish(command, &plan.output)
+    }
+
+    /// Writes a recording again, for a file that decoders stumble over.
+    pub fn write_again(&self, file: &Path, output: &Path) -> Result<()> {
+        let encoder = self.encoder()?;
+        let mut command = self.command();
+        command.args(device_arguments(encoder));
+        command.arg("-i").arg(file);
+        if encoder == "h264_vaapi" {
+            command.args(["-vf", "format=nv12,hwupload"]);
+        } else {
+            command.args(["-vf", "format=nv12,setsar=1"]);
+        }
+        command
+            .args(["-c:v", encoder])
+            .args(live_arguments(encoder));
+        command.args(["-g", "60", "-bf", "0", "-c:a", "aac", "-b:a", "192k"]);
+        command.args(["-movflags", "+faststart", "-y"]).arg(output);
+        self.finish(command, output)
+    }
+
+    /// Runs a command that writes a file, and leaves none when it fails.
+    fn finish(&self, mut command: Command, output: &Path) -> Result<()> {
+        let done = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .output()
+            .context("FFmpeg did not start")?;
+        if !done.status.success() {
+            let _ = std::fs::remove_file(output);
+            bail!("FFmpeg: {}", last_lines(&done.stderr));
+        }
+        Ok(())
+    }
+
+    /// Reads a camera: NV12 pictures of `size`, and small JPEGs to show.
+    pub fn read_camera(&self, device: &str, size: (u32, u32), fps: f64) -> Result<CameraReader> {
+        let mut command = self.command();
+        match device.strip_prefix("lavfi:") {
+            Some(source) => command.args(["-re", "-f", "lavfi", "-i", source]),
+            None => command
+                .args(["-f", "v4l2", "-framerate", &fps.to_string()])
+                .args(["-video_size", &format!("{}x{}", size.0, size.1)])
+                .args(["-i", device]),
+        };
+        let (small, to) = std::io::pipe()?;
+        hand_down(&mut command, &to);
+        let (width, height) = size;
+        // Cameras that have no such size send another, which is cut to this one's shape.
+        command.args([
+            "-filter_complex",
+            &format!(
+                "[0:v]fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase,\
+             crop={width}:{height},split[a][b];[a]format=nv12[full];[b]fps=15,scale=480:-2[small]"
+            ),
+        ]);
+        command.args(["-map", "[full]", "-f", "rawvideo", "pipe:1"]);
+        command.args(["-map", "[small]", "-q:v", "5", "-f", "mjpeg"]);
+        command.arg(format!("pipe:{}", to.as_raw_fd()));
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("FFmpeg did not start")?;
+        let errors = drain(&mut child);
+        let pictures = child.stdout.take();
+        Ok(CameraReader {
+            child,
+            errors,
+            pictures,
+            small: Some(small),
+        })
+    }
+
     /// Starts the encoder, which takes NV12 frames on its standard input.
     pub fn write_video(&self, plan: &WritePlan) -> Result<Writer> {
         let mut command = self.command();
@@ -533,6 +631,103 @@ pub struct WritePlan {
     pub audio_kbps: u32,
 }
 
+/// A part of a picture, in whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct PixelRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+pub struct Joined {
+    pub first: PathBuf,
+    pub second: PathBuf,
+    /// The part of the second that counts.
+    pub second_crop: Option<PixelRect>,
+    /// The part of the first that shows, which the second is fitted into.
+    pub target: Option<PixelRect>,
+    pub output: PathBuf,
+}
+
+fn join_filter(plan: &Joined, first: &Probe, second: &Probe, encoder: &str) -> String {
+    let (width, height) = (first.width & !1, first.height & !1);
+    let fps = first.fps.unwrap_or(60.0).clamp(1.0, 120.0);
+    let whole = |rect: PixelRect| {
+        [rect.x, rect.y, rect.width, rect.height].map(|value| value.round().max(0.0) as u64)
+    };
+    let fit = |w: u64, h: u64| {
+        format!(
+            "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+        )
+    };
+    let crop = plan
+        .second_crop
+        .map(whole)
+        .map_or(String::new(), |[x, y, w, h]| {
+            format!("crop={w}:{h}:{x}:{y}:exact=1,")
+        });
+    let place = match plan.target.map(whole) {
+        // Not rounded to the color grid's even places while it is put there.
+        Some([x, y, w, h]) if w > 0 && h > 0 => {
+            format!("format=yuv444p,{},pad={width}:{height}:{x}:{y}", fit(w, h))
+        }
+        _ => fit(width.into(), height.into()),
+    };
+    let last = if encoder == "h264_vaapi" {
+        "nv12,hwupload"
+    } else {
+        "nv12"
+    };
+    let sound = |input: usize, probe: &Probe| {
+        let length = probe.duration.unwrap_or(0.0);
+        let source = if probe.has_audio {
+            format!("[{input}:a:0]aresample=48000:async=1:first_pts=0,")
+        } else {
+            "anullsrc=r=48000:cl=stereo,".to_owned()
+        };
+        // As long as the picture, so the second's sound starts with its picture.
+        format!(
+            "{source}aformat=sample_fmts=fltp:channel_layouts=stereo,apad,\
+             atrim=duration={length:.6},asetpts=PTS-STARTPTS[a{input}]"
+        )
+    };
+    format!(
+        "[0:v]fps={fps},scale={width}:{height},setsar=1,format=yuv420p[v0];\
+         [1:v]{crop}fps={fps},{place},setsar=1,format=yuv420p[v1];{};{};\
+         [v0][a0][v1][a1]concat=n=2:v=1:a=1[joined][audio];[joined]format={last}[video]",
+        sound(0, first),
+        sound(1, second),
+    )
+}
+
+/// A camera being read. Its outputs are taken once, by the threads that read them.
+pub struct CameraReader {
+    child: Child,
+    errors: Option<Errors>,
+    pub pictures: Option<ChildStdout>,
+    pub small: Option<PipeReader>,
+}
+
+impl CameraReader {
+    pub fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Why it ended.
+    pub fn failure(&mut self) -> String {
+        self.stop();
+        complaint(self.errors.take())
+    }
+}
+
+impl Drop for CameraReader {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Samples {
     pub rate: u64,
@@ -708,6 +903,45 @@ mod tests {
             audio_enabled: audio,
             ..MediaSegment::whole_recording(0.0)
         }
+    }
+
+    #[test]
+    fn a_second_recording_is_fitted_to_the_first() {
+        let probe = |width, height, has_audio| Probe {
+            width,
+            height,
+            color: ColorSpace {
+                hd: true,
+                full_range: false,
+            },
+            has_audio,
+            fps: Some(60.0),
+            duration: Some(2.0),
+        };
+        let rect = |x, y, width, height| {
+            Some(PixelRect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        let mut plan = Joined {
+            first: "a".into(),
+            second: "b".into(),
+            second_crop: None,
+            target: None,
+            output: "c".into(),
+        };
+        let (first, second) = (probe(1921, 1080, true), probe(800, 600, false));
+        let filter = join_filter(&plan, &first, &second, "libx264");
+        assert!(filter.contains("[1:v]fps=60,scale=1920:1080:force"));
+        assert!(filter.contains("[0:a:0]") && filter.contains("anullsrc"));
+        plan.second_crop = rect(1.0, 2.0, 300.4, 200.0);
+        plan.target = rect(10.0, 20.0, 960.0, 540.0);
+        let filter = join_filter(&plan, &first, &second, "libx264");
+        assert!(filter.contains("[1:v]crop=300:200:1:2:exact=1,fps"));
+        assert!(filter.contains("pad=1920:1080:10:20"));
     }
 
     #[test]

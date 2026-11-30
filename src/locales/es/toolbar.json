@@ -11,6 +11,8 @@
   "displayUnavailable": "La pantalla que elegiste ya no está disponible. Inténtalo de nuevo y elige una pantalla.",
   "window": "Ventana",
   "windowPickOnRecord": "Ventana: elegirás la app al empezar a grabar",
+  "windowPick": "Elegir una ventana en pantalla",
+  "windowPick_hint": "Haz clic en una ventana para elegirla. Esc para cancelar",
   "noWindows_title": "No hay ventanas disponibles",
   "noWindows_desc": "Abre una ventana que quieras grabar y aparecerá aquí.",
   "noCameras_title": "No se encontraron cámaras",
