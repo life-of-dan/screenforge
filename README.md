@@ -127,7 +127,7 @@ For a deeper tour, read [`docs/FOUNDATION.md`](./docs/FOUNDATION.md) and [`docs/
 
 ## Build from source
 
-**Prerequisites:** Node.js 22.12+ and pnpm 10 (pnpm 11 ignores this repo's `.npmrc`, which Electron Forge needs).
+**Prerequisites:** Node.js 22.12+ and pnpm 10.7+ or 12. pnpm 11 refuses to install, because it blocks a dependency of Electron Forge that comes from a git URL.
 
 ```bash
 git clone https://github.com/screenforgeai/screenforge.git

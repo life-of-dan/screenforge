@@ -5,8 +5,9 @@ Screenforge desktop app (Electron + React).
 
 ## Getting set up
 
-**Prerequisites:** Node.js 22.12+, pnpm 10 (pnpm 11 ignores this repo's
-`.npmrc` settings, which Electron Forge needs)
+**Prerequisites:** Node.js 22.12+, pnpm 10.7+ or 12 (pnpm 11 refuses to
+install, because it blocks a dependency of Electron Forge that comes from a
+git URL). pnpm settings live in `pnpm-workspace.yaml`.
 
 ```bash
 git clone https://github.com/screenforgeai/screenforge.git
