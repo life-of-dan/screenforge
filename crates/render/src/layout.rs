@@ -20,6 +20,8 @@ pub enum Aspect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameLayout {
     pub aspect: Aspect,
+    /// How tall a window bar is at 1280 wide, where there is one.
+    pub bar: Option<f64>,
     /// Fractions of the recording.
     pub crop: Rect,
     pub padding: f64,
@@ -30,6 +32,7 @@ impl FrameLayout {
         let number = |value: &Value, fallback: f64| value.as_f64().unwrap_or(fallback);
         let crop = &frame["cropRect"];
         Self {
+            bar: BarStyle::read(&frame["windowBar"]).map(BarStyle::height),
             aspect: match frame["aspectRatioId"].as_str() {
                 Some("16:9") => Aspect::Fixed(16.0 / 9.0),
                 Some("9:16") => Aspect::Fixed(9.0 / 16.0),
@@ -57,6 +60,100 @@ impl FrameLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarStyle {
+    Mac,
+    Windows,
+    Browser,
+}
+
+impl BarStyle {
+    /// None when no bar is drawn.
+    pub fn read(settings: &Value) -> Option<Self> {
+        if settings["enabled"] == false {
+            return None;
+        }
+        match settings["style"].as_str()? {
+            "mac" => Some(Self::Mac),
+            "windows" => Some(Self::Windows),
+            "browser" => Some(Self::Browser),
+            _ => None,
+        }
+    }
+
+    /// At 1280 wide.
+    pub fn height(self) -> f64 {
+        match self {
+            Self::Mac | Self::Windows => 36.0,
+            Self::Browser => 40.0,
+        }
+    }
+}
+
+/// How tall a bar is over a window `width` wide.
+pub fn bar_height(base: f64, width: f64) -> f64 {
+    (base * width / 1280.0).clamp(24.0, 72.0)
+}
+
+/// The recording and the window around it: the same without a window bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub media: Rect,
+    pub window: Rect,
+}
+
+/// The recording, under its bar if it has one, as large as it fits in a box.
+pub fn fit(bar: Option<f64>, content: Rect, crop: (f64, f64)) -> Placed {
+    let Some(base) = bar else {
+        let scale = (content.width / crop.0.max(1.0)).min(content.height / crop.1.max(1.0));
+        let (w, h) = (crop.0 * scale, crop.1 * scale);
+        let media = Rect {
+            x: content.x + (content.width - w) / 2.0,
+            y: content.y + (content.height - h) / 2.0,
+            width: w,
+            height: h,
+        };
+        return Placed {
+            media,
+            window: media,
+        };
+    };
+    let ratio = crop.1 / crop.0.max(1.0);
+    let fits = |width: f64| width * ratio + bar_height(base, width) <= content.height;
+    let mut width = content.width;
+    if !fits(width) {
+        // Both the page and the bar grow with the width, so the widest is found by halving.
+        let (mut low, mut high) = (0.0, content.width);
+        for _ in 0..40 {
+            let middle = (low + high) / 2.0;
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        width = low;
+    }
+    let bar = bar_height(base, width);
+    let page = width * ratio;
+    let x = content.x + (content.width - width) / 2.0;
+    let y = content.y + (content.height - page - bar) / 2.0;
+    Placed {
+        media: Rect {
+            x,
+            y: y + bar,
+            width,
+            height: page,
+        },
+        window: Rect {
+            x,
+            y,
+            width,
+            height: page + bar,
+        },
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Geometry {
     pub canvas: (f64, f64),
@@ -64,6 +161,8 @@ pub struct Geometry {
     pub crop: Rect,
     /// Where that part is drawn.
     pub media: Rect,
+    /// That, with the window bar over it.
+    pub window: Rect,
 }
 
 /// JavaScript's `Math.round`: halves go up, also below zero.
@@ -102,18 +201,12 @@ pub fn geometry(frame: &FrameLayout, width: f64, height: f64) -> Geometry {
         width: canvas.0 * (1.0 - frame.padding),
         height: canvas.1 * (1.0 - frame.padding),
     };
-    let scale = (content.width / crop.width.max(1.0)).min(content.height / crop.height.max(1.0));
-    let (w, h) = (crop.width * scale, crop.height * scale);
-    let media = Rect {
-        x: content.x + (content.width - w) / 2.0,
-        y: content.y + (content.height - h) / 2.0,
-        width: w,
-        height: h,
-    };
+    let Placed { media, window } = fit(frame.bar, content, (crop.width, crop.height));
     Geometry {
         canvas,
         crop,
         media,
+        window,
     }
 }
 
@@ -212,5 +305,27 @@ mod tests {
         let tall = frame(json!({ "aspectRatioId": "9:16" }));
         // round_even(1080 * 9 / 16) is 608, so the result is even but not exactly 1080 wide.
         assert_eq!(export_size(&tall, (1920, 1080), box_1080), (1080, 1918));
+    }
+
+    #[test]
+    fn a_window_bar_takes_its_height_from_the_windows_width() {
+        let content = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 2000.0,
+        };
+        let placed = fit(Some(36.0), content, (1280.0, 720.0));
+        assert_eq!(placed.window.height, 756.0);
+        assert_eq!(placed.media.y - placed.window.y, 36.0);
+        // Too low for that: the whole window shrinks.
+        let low = Rect {
+            height: 378.0,
+            ..content
+        };
+        let placed = fit(Some(36.0), low, (1280.0, 720.0));
+        assert!((placed.window.height - 378.0).abs() < 0.01);
+        assert!(placed.window.width < 640.0);
+        assert!(BarStyle::read(&serde_json::json!({ "style": "mac", "enabled": false })).is_none());
     }
 }

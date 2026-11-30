@@ -86,6 +86,7 @@ impl Gpu {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct LookUniform {
     media: [f32; 4],
+    window: [f32; 4],
     crop: [f32; 4],
     camera: [f32; 4],
     back: [[f32; 4]; 3],
@@ -95,6 +96,11 @@ struct LookUniform {
     stops: [[f32; 4]; 4],
     yuv: [[f32; 4]; 3],
     yuv_offset: [f32; 4],
+    /// Those of the light of a cinematic zoom.
+    iris: [f32; 4],
+    looked_at: [f32; 4],
+    bounds: [f32; 4],
+    flat: [[f32; 4]; 2],
 }
 
 #[repr(C)]
@@ -208,6 +214,7 @@ impl Painter {
         source: (u32, u32),
         color: ColorSpace,
         webcam: Option<((u32, u32), ColorSpace)>,
+        bar: Option<&Bitmap>,
     ) -> Result<Self> {
         let device = &gpu.device;
         let limit = device.limits().max_texture_dimension_2d;
@@ -329,6 +336,8 @@ impl Painter {
             Some([first, _]) => first.clone(),
             None => wallpaper(gpu, &look.background)?,
         };
+        let nothing = Bitmap::new(1, 1);
+        let bar = layer_texture(gpu, bar.unwrap_or(&nothing));
         let cursors = cursor_images(gpu)?;
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("look"),
@@ -351,6 +360,7 @@ impl Painter {
                 wgpu::BindingResource::TextureView(&luma.create_view(&Default::default())),
                 wgpu::BindingResource::TextureView(&chroma.create_view(&Default::default())),
                 wgpu::BindingResource::TextureView(&wallpaper.create_view(&Default::default())),
+                wgpu::BindingResource::TextureView(&bar.create_view(&Default::default())),
             ],
         );
         let mark_group = group(
@@ -588,6 +598,13 @@ impl Painter {
             frame.media.height,
         ]
         .map(|v| v as f32);
+        look.window = [
+            frame.window.x,
+            frame.window.y,
+            frame.window.width,
+            frame.window.height,
+        ]
+        .map(|v| v as f32);
         look.shadow[3] = frame.radius as f32;
         look.camera[3] *= (self.look.geometry.media.width / frame.media.width.max(1.0)) as f32;
         let camera = frame.camera;
@@ -597,9 +614,19 @@ impl Painter {
             [0.0, 0.0, 1.0],
         ];
         // Flat on its edge it cannot be seen, so there is nothing to go back to.
-        let back = moves::inverse(&moves::multiply(&frame.place, &zoom));
+        let warped = moves::multiply(&frame.place, &frame.cinema.warp);
+        let back = moves::inverse(&moves::multiply(&warped, &zoom));
         look.camera[0] = back.map_or(0.0, |_| frame.opacity as f32);
         look.back = rows(&back.unwrap_or(moves::IDENTITY));
+        if let Some(iris) = frame.cinema.iris {
+            look.iris = [iris.clear, iris.feather, iris.amount, iris.fade].map(|v| v as f32);
+            let ((x, y), near) = (iris.at, iris.near);
+            look.looked_at = [x, y, near.0, near.1].map(|v| v as f32);
+            look.bounds = iris.bounds.map(|v| v as f32);
+            let [across, down, _] = rows(&iris.flat);
+            look.flat = [across, down];
+            look.flat[0][3] = iris.far as f32;
+        }
         let canvas = [
             self.look.width as f32,
             self.look.height as f32,
@@ -607,6 +634,8 @@ impl Painter {
             0.0,
         ];
         let place = rows(&frame.place);
+        // Masks stay on what they hide.
+        let warped = rows(&warped);
         self.gpu.queue.write_buffer(
             &self.placed,
             0,
@@ -671,9 +700,9 @@ impl Painter {
                 ],
                 color,
                 canvas,
-                place[0],
-                place[1],
-                place[2],
+                warped[0],
+                warped[1],
+                warped[2],
             ];
             let group = group(
                 device,
@@ -759,39 +788,7 @@ impl Painter {
         }
         // Those whose layers are gone take room for nothing.
         held.retain(|_, (known, _)| known.strong_count() > 0);
-        let mut levels = vec![Arc::clone(picture)];
-        while let Some(last) = levels.last()
-            && last.width.max(last.height) > 1
-            && levels.len() < 5
-        {
-            let half = Arc::new(last.half());
-            levels.push(half);
-        }
-        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("layer"),
-            size: extent(picture.width, picture.height, 1),
-            mip_level_count: levels.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        for (level, bitmap) in levels.iter().enumerate() {
-            self.gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    mip_level: level as u32,
-                    ..texture.as_image_copy()
-                },
-                &bitmap.pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(bitmap.width * 4),
-                    rows_per_image: None,
-                },
-                extent(bitmap.width, bitmap.height, 1),
-            );
-        }
+        let texture = layer_texture(&self.gpu, picture);
         let view = texture.create_view(&Default::default());
         held.insert(key, (Arc::downgrade(picture), view.clone()));
         view
@@ -1277,6 +1274,42 @@ fn map(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<()> {
     receiver
         .recv()?
         .context("a frame could not be read from the GPU")
+}
+
+/// A picture, with smaller ones of it for when it is drawn small.
+fn layer_texture(gpu: &Gpu, picture: &Bitmap) -> wgpu::Texture {
+    let mut levels = vec![];
+    let mut last = picture;
+    while last.width.max(last.height) > 1 && levels.len() < 4 {
+        levels.push(last.half());
+        last = &levels[levels.len() - 1];
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("layer"),
+        size: extent(picture.width, picture.height, 1),
+        mip_level_count: levels.len() as u32 + 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, bitmap) in [picture].into_iter().chain(&levels).enumerate() {
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                mip_level: level as u32,
+                ..texture.as_image_copy()
+            },
+            &bitmap.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bitmap.width * 4),
+                rows_per_image: None,
+            },
+            extent(bitmap.width, bitmap.height, 1),
+        );
+    }
+    texture
 }
 
 /// One texture the shader can always bind: the wallpaper, or a single pixel.

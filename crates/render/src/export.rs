@@ -14,6 +14,7 @@ use screenforge_core::project::Project;
 use screenforge_core::threads::{self, Role};
 
 use crate::gpu::{Gpu, Painter, Slot, Video};
+use crate::ink::Bitmap;
 use crate::layout::{self, FrameLayout};
 use crate::scene::{Scene, not_supported};
 use screenforge_media::{Audio, ColorSpace, Ffmpeg, Kind, Probe, Quality, Reader, WritePlan};
@@ -161,6 +162,26 @@ fn film(project: &Project, scene: &Scene, ffmpeg: &Ffmpeg) -> Result<Option<Film
     Ok(Some(Film { file, probe }))
 }
 
+/// The window bar's picture. Its color may depend on the recording's first frame.
+fn window_bar(
+    scene: &mut Scene,
+    ffmpeg: &Ffmpeg,
+    file: &Path,
+    probe: &Probe,
+) -> Result<Option<Bitmap>> {
+    if scene.bar_follows_page() {
+        let mut bytes = vec![0; nv12_size(probe.width, probe.height)];
+        if ffmpeg
+            .read_frames(file, 0.0, 1.0, 30.0, 1)?
+            .next(&mut bytes)?
+        {
+            let luma = (probe.width * probe.height) as usize;
+            scene.bar_follow(&bytes[..luma], (probe.width, probe.height));
+        }
+    }
+    scene.window_bar()
+}
+
 /// What a decoder thread reads.
 struct Decoding {
     file: PathBuf,
@@ -190,12 +211,14 @@ pub fn export(
     )?;
     let gpu = Gpu::open()?;
     let film = film(project, &scene, &ffmpeg)?;
+    let bar = window_bar(&mut scene, &ffmpeg, &file, &probe)?;
     let painter = Painter::new(
         &gpu,
         &scene.look,
         (probe.width, probe.height),
         probe.color,
         film.as_ref().map(Film::looks),
+        bar.as_ref(),
     )?;
     let encoder = match options.format {
         Format::WebM => ffmpeg.webm_encoder()?,
@@ -504,12 +527,14 @@ pub fn still(project: &Project, time: f64, resolution: Resolution) -> Result<Sti
         _ => None,
     };
     let gpu = Gpu::open()?;
+    let bar = window_bar(&mut scene, &ffmpeg, &file, &probe)?;
     let painter = Painter::new(
         &gpu,
         &scene.look,
         (probe.width, probe.height),
         probe.color,
         film.as_ref().map(Film::looks),
+        bar.as_ref(),
     )?;
     let video = Video {
         screen: screen.as_deref(),

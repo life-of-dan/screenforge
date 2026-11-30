@@ -222,12 +222,13 @@ async function tryIt(page: Page): Promise<void> {
       120,
     );
   const refused = await ask(
-    "{ ...project, textClips: [{ id: 't', start: 0, end: 1, content: 'x', x: 0, y: 0, width: 1 }] }",
+    `{ ...project, zoomClips: [{ id: 'z', start: 0, end: 1, scale: 2, cx: 0, cy: 0,
+         easeIn: 0.1, easeOut: 0.1, mode: 'manual', preset: 'spiral' }] }`,
   ).then(
     () => 'it was exported',
     (error: Error) => error.message,
   );
-  check('what cannot be drawn is refused by name', refused.includes('text'), refused);
+  check('what cannot be drawn is refused by name', refused.includes('spiral'), refused);
   const captioned = `{ ...project, captions: { captionsEnabled: true, segments: ${JSON.stringify(captions)} } }`;
   const done = await ask(captioned);
   check('the project is exported', done.outputPath === exported);

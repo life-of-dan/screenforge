@@ -5,7 +5,7 @@ import type { PixiEffect, PixiEffectUpdater, PixiScene } from '../../pixi/types'
 import type { RenderContext } from '../types';
 import type { MaskClip } from '../../../types/timeline';
 import { mapSourceTimeToTimelineTime } from '../../helpers/segments';
-import { transformPointWithSharedCamera } from '../zoom/index';
+import { applyPerspectiveWarpToPoint, transformPointWithSharedCamera } from '../zoom/index';
 
 function hexToNumber(hex: string): number {
   return parseInt(hex.replace('#', ''), 16);
@@ -138,12 +138,16 @@ function updateMaskNode(
   }
 
   // Map the four content-space corners through the current camera transform (zoom +
-  // pan + cinematic tilt) so the mask tracks the underlying content rather than
-  // staying glued to a fixed canvas pixel position.
-  const tl = transformPointWithSharedCamera(px, py);
-  const tr = transformPointWithSharedCamera(px + pw, py);
-  const br = transformPointWithSharedCamera(px + pw, py + ph);
-  const bl = transformPointWithSharedCamera(px, py + ph);
+  // pan + cinematic tilt and perspective) so the mask tracks the underlying content
+  // rather than staying glued to a fixed canvas pixel position.
+  const place = (x: number, y: number) => {
+    const at = transformPointWithSharedCamera(x, y);
+    return applyPerspectiveWarpToPoint(at.x, at.y);
+  };
+  const tl = place(px, py);
+  const tr = place(px + pw, py);
+  const br = place(px + pw, py + ph);
+  const bl = place(px, py + ph);
 
   // Redraw clip mask as a polygon each frame (handles rotation from cinematic zoom)
   node.clipMask.clear();

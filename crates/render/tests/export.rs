@@ -150,8 +150,9 @@ fn says_why_the_video_could_not_be_written() {
 #[test]
 fn refuses_what_it_would_not_draw() {
     let dir = tempfile::tempdir().unwrap();
-    let project =
-        project(json!({ "frame": { "windowBar": { "enabled": true, "style": "macos" } } }));
+    let project = project(json!({ "zoomClips": [
+        { "id": "z", "start": 0, "end": 1, "scale": 2, "cx": 0, "cy": 0, "easeIn": 0.1,
+          "easeOut": 0.1, "mode": "manual", "preset": "spiral" }] }));
     let output = dir.path().join("video.mp4");
     let error = export(
         &project,
@@ -160,7 +161,7 @@ fn refuses_what_it_would_not_draw() {
         |_, _| {},
     )
     .unwrap_err();
-    assert!(error.to_string().contains("window bar"), "{error}");
+    assert!(error.to_string().contains("the spiral zoom"), "{error}");
     assert!(!output.exists());
 }
 

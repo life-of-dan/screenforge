@@ -493,6 +493,11 @@ pub struct CameraRules {
 }
 
 impl Camera {
+    /// What it is centered on, from 0 to 1 of the recording.
+    pub fn center(&self) -> (f64, f64) {
+        (self.x.position, self.y.position)
+    }
+
     pub fn new() -> Self {
         let middle = Spring::at(0.5);
         Self {

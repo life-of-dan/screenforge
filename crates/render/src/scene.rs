@@ -8,18 +8,20 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::captions::{Captions, Shown};
+use crate::cinematic::{Around as Surroundings, Cinematic, Shown as Cinema};
 use crate::clicks::{self, Sound};
 use crate::cursors::{Cursors, Style};
 use crate::effects::{Around, Click, Effects, Lens, Moment, Path, Spot};
-use crate::ink::Layer;
+use crate::ink::{Bitmap, Layer};
 use crate::keyboard::Keyboard;
-use crate::layout::{self, FrameLayout, Geometry, Rect};
+use crate::layout::{self, FrameLayout, Geometry, Placed, Rect};
 use crate::motion::{
     Camera, CameraRules, CameraTransform, Cursor, CursorRules, Pointer, Track, camera_target,
 };
 use crate::moves::{self, Matrix, Moves};
 use crate::text_clips::TextClips;
 use crate::webcam::{self, Webcam};
+use crate::window_bar::{self, WindowBar};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Background {
@@ -69,8 +71,12 @@ pub struct Frame {
     /// The recording time shown; `None` is a black frame.
     pub source: Option<f64>,
     pub camera: CameraTransform,
+    /// What a cinematic zoom does to what the camera shows.
+    pub cinema: Cinema,
     /// Where the recording is on the canvas, and how round its corners are.
     pub media: Rect,
+    /// That, with the window bar over it.
+    pub window: Rect,
     pub radius: f64,
     /// Where motion puts the recording, its cursor and its masks.
     pub place: Matrix,
@@ -99,7 +105,9 @@ impl Frame {
         Self {
             source: None,
             camera: CameraTransform::STILL,
+            cinema: Cinema::NOTHING,
             media: look.geometry.media,
+            window: look.geometry.window,
             radius: look.radius,
             place: moves::IDENTITY,
             opacity: 1.0,
@@ -152,6 +160,7 @@ pub struct Scene {
     shift: (f64, f64),
     track: Track,
     camera: Camera,
+    cinematic: Cinematic,
     camera_rules: CameraRules,
     cursor: Cursor,
     cursor_rules: Option<CursorRules>,
@@ -163,8 +172,9 @@ pub struct Scene {
     keyboard: Option<Keyboard>,
     texts: Option<TextClips>,
     /// Where the recording was beside a side camera, and how long ago.
-    panel: Option<(Rect, f64)>,
+    panel: Option<(Placed, f64)>,
     corner_radius: f64,
+    bar: Option<WindowBar>,
     duration: f64,
 }
 
@@ -227,25 +237,10 @@ pub fn not_supported(project: &Project) -> Vec<String> {
             missing.push(what.to_owned());
         }
     };
-    let group = |name: &str| project.settings(name).cloned().unwrap_or(Value::Null);
-    let text = |value: &Value, key: &str, fallback: &str| {
-        value[key].as_str().unwrap_or(fallback).to_owned()
-    };
-
-    let frame = group("frame");
-    let bar = text(&frame["windowBar"], "style", "none");
-    need(
-        frame["windowBar"]["enabled"] == true && bar != "none",
-        "window bar",
-    );
-
-    need(
-        project
-            .zoom_clips
-            .iter()
-            .any(|clip| clip.preset == "cinematic"),
-        "cinematic zoom",
-    );
+    for clip in &project.zoom_clips {
+        let known = matches!(clip.preset.as_str(), "standard" | "cinematic");
+        need(!known, &format!("the {} zoom", clip.preset));
+    }
     missing
 }
 
@@ -273,8 +268,10 @@ impl Scene {
             ((width - geometry.canvas.0) / 2.0).floor(),
             ((height - geometry.canvas.1) / 2.0).floor(),
         );
-        geometry.media.x += shift.0;
-        geometry.media.y += shift.1;
+        for rect in [&mut geometry.media, &mut geometry.window] {
+            rect.x += shift.0;
+            rect.y += shift.1;
+        }
 
         let background = &settings["background"];
         let number = |key: &str, fallback: f64| background[key].as_f64().unwrap_or(fallback);
@@ -302,7 +299,7 @@ impl Scene {
                 height: size.1,
                 background: read_background(background, (width, height)),
                 radius: (number("cornerRadius", 12.0) * unit)
-                    .min(geometry.media.width.min(geometry.media.height) / 2.0),
+                    .min(geometry.window.width.min(geometry.window.height) / 2.0),
                 shadow_sigma: pixi_sigma(blur, 3.0),
                 shadow_offset: blur * 0.25,
                 shadow_opacity: if blur > 0.0 {
@@ -323,12 +320,14 @@ impl Scene {
             keyboard: Keyboard::read(project, content),
             texts: TextClips::read(project, content),
             panel: None,
+            bar: WindowBar::read(project),
             corner_radius: number("cornerRadius", 12.0) * unit,
             scaled,
             render_scale,
             shift,
             track: Track::read(project),
             camera: Camera::new(),
+            cinematic: Cinematic::default(),
             camera_rules: CameraRules {
                 padding: frame.padding,
                 halflife,
@@ -449,12 +448,33 @@ impl Scene {
         let zoom = target.map_or(1.0, |target| target.scale);
         frame.source = Some(t);
         frame.camera = camera;
+        if target.is_some() {
+            let around = Surroundings {
+                camera,
+                center: self.camera.center(),
+                cursor: in_crop,
+                padding: self.frame.padding.clamp(0.0, 0.95),
+                content: Rect {
+                    x: self.shift.0,
+                    y: self.shift.1,
+                    width: canvas.0,
+                    height: canvas.1,
+                },
+            };
+            let clip = self
+                .zooms
+                .iter()
+                .find(|clip| timeline >= clip.start && timeline <= clip.end);
+            frame.cinema = self.cinematic.step(clip, timeline, dt, &around);
+        } else {
+            self.cinematic.rest(self.camera.center());
+        }
 
         let webcam = self.webcam.as_ref().and_then(|webcam| {
             let source = webcam.source_at(timeline)?;
             Some((webcam.at(timeline, canvas, zoom)?, source))
         });
-        let mut on_panel = self.look.geometry.media;
+        let mut on_panel = self.unpaneled();
         if let Some((mut shown, source)) = webcam {
             if let Some((panel, inset)) = shown.panel {
                 on_panel = self.in_panel(panel, inset);
@@ -465,19 +485,20 @@ impl Scene {
             frame.webcam = Some(shown);
             frame.webcam_source = Some(source);
         }
-        frame.media = on_panel;
+        let mut placed = on_panel;
         if frame.webcam.is_none_or(|shown| shown.panel.is_none()) {
-            frame.media = self.leaving_panel(dt);
+            placed = self.leaving_panel(dt);
         }
+        (frame.media, frame.window) = (placed.media, placed.window);
         frame.radius = self
             .corner_radius
-            .min(frame.media.width.min(frame.media.height) / 2.0);
+            .min(frame.window.width.min(frame.window.height) / 2.0);
 
         let hidden = self
             .segment_of(index)
             .is_some_and(|segment| segment.extra.get("cursorEnabled") == Some(&json!(false)));
         if let Some(rules) = self.cursor_rules.filter(|_| !hidden) {
-            self.draw_cursor(t, dt, zoom, camera, on_panel, rules, &mut frame)?;
+            self.draw_cursor(t, dt, zoom, camera, on_panel.media, rules, &mut frame)?;
         }
 
         frame.covers = self
@@ -529,41 +550,78 @@ impl Scene {
         Ok(frame)
     }
 
-    /// The recording as large as it fits in a panel.
-    fn in_panel(&self, panel: Rect, inset: f64) -> Rect {
-        let crop = self.look.geometry.crop;
-        let (wide, high) = (
-            (panel.width - inset * 2.0).max(1.0),
-            (panel.height - inset * 2.0).max(1.0),
-        );
-        let scale = (wide / crop.width.max(1.0)).min(high / crop.height.max(1.0));
-        let (w, h) = (crop.width * scale, crop.height * scale);
-        Rect {
-            x: self.shift.0 + panel.x + inset + (wide - w) / 2.0,
-            y: self.shift.1 + panel.y + inset + (high - h) / 2.0,
-            width: w,
-            height: h,
+    /// Where the recording is without a side camera.
+    fn unpaneled(&self) -> Placed {
+        Placed {
+            media: self.look.geometry.media,
+            window: self.look.geometry.window,
         }
     }
 
+    /// The recording as large as it fits in a panel.
+    fn in_panel(&self, panel: Rect, inset: f64) -> Placed {
+        let crop = self.look.geometry.crop;
+        let content = Rect {
+            x: self.shift.0 + panel.x + inset,
+            y: self.shift.1 + panel.y + inset,
+            width: (panel.width - inset * 2.0).max(1.0),
+            height: (panel.height - inset * 2.0).max(1.0),
+        };
+        layout::fit(self.frame.bar, content, (crop.width, crop.height))
+    }
+
     /// Where the recording is without a side camera: on its way back from one, for a moment.
-    fn leaving_panel(&mut self, dt: f64) -> Rect {
-        let media = self.look.geometry.media;
+    fn leaving_panel(&mut self, dt: f64) -> Placed {
+        let there = self.unpaneled();
         let Some((from, elapsed)) = self.panel.take() else {
-            return media;
+            return there;
         };
         let elapsed = (elapsed + dt).min(PANEL_FADE);
         let part = crate::motion::ease_in_out(elapsed / PANEL_FADE);
         if part >= 1.0 {
-            return media;
+            return there;
         }
         self.panel = Some((from, elapsed));
         let mix = |a: f64, b: f64| a + (b - a) * part;
-        Rect {
-            x: mix(from.x, media.x),
-            y: mix(from.y, media.y),
-            width: mix(from.width, media.width),
-            height: mix(from.height, media.height),
+        let mix = |a: Rect, b: Rect| Rect {
+            x: mix(a.x, b.x),
+            y: mix(a.y, b.y),
+            width: mix(a.width, b.width),
+            height: mix(a.height, b.height),
+        };
+        Placed {
+            media: mix(from.media, there.media),
+            window: mix(from.window, there.window),
+        }
+    }
+
+    /// The window bar, once it is known how bright the page under it is.
+    pub fn window_bar(&self) -> Result<Option<Bitmap>> {
+        // As sharp as a zoom shows it, within reason.
+        let zoom = self
+            .zooms
+            .iter()
+            .map(|zoom| zoom.scale)
+            .fold(1.0, f64::max)
+            .min(4.0);
+        let wide = self.look.geometry.window.width;
+        self.bar
+            .as_ref()
+            .map(|bar| bar.draw(wide, zoom))
+            .transpose()
+    }
+
+    /// Whether the window bar's color depends on the recording's first frame.
+    pub fn bar_follows_page(&self) -> bool {
+        self.bar.as_ref().is_some_and(WindowBar::follows_page)
+    }
+
+    /// Tells the window bar what the recording's first frame is like. `luma` is of the recording
+    /// `source` pixels large.
+    pub fn bar_follow(&mut self, luma: &[u8], source: (u32, u32)) {
+        let top = (self.frame.crop.y * f64::from(source.1)).round().max(0.0) as usize;
+        if let Some(bar) = &mut self.bar {
+            bar.follow(window_bar::brightness(luma, source.0 as usize, top));
         }
     }
 
@@ -585,11 +643,13 @@ impl Scene {
         );
         let frame_scale = (fx + fy) / 2.0;
         let scaled = self.scaled;
+        let warp = frame.cinema.warp;
         let on_canvas = move |(x, y): (f64, f64)| {
-            camera.apply((
+            let at = camera.apply((
                 media.x + (x * scaled.0 - g.crop.x) * fx,
                 media.y + (y * scaled.1 - g.crop.y) * fy,
-            ))
+            ));
+            moves::apply(&warp, at)
         };
         let base = g.canvas.1 / 1080.0 * (self.cursor_size / 100.0) * frame_scale * zoom;
         let Some(state) = self.cursor.step(&self.track, t, dt, rules) else {
@@ -811,9 +871,10 @@ mod tests {
     fn says_what_it_cannot_draw() {
         assert!(not_supported(&project(json!({}))).is_empty());
         let missing = not_supported(&project(json!({
-            "frame": { "windowBar": { "enabled": true, "style": "macos" } },
+            "zoomClips": [{ "id": "z", "start": 0, "end": 1, "scale": 2, "cx": 0, "cy": 0,
+                "easeIn": 0.1, "easeOut": 0.1, "mode": "manual", "preset": "spiral" }],
         })));
-        assert_eq!(missing, ["window bar"]);
+        assert_eq!(missing, ["the spiral zoom"]);
     }
 
     #[test]

@@ -68,6 +68,17 @@ describe('keyboard analyzer', () => {
     expect(data.comboEvents[0].end - data.comboEvents[0].start).toBeGreaterThanOrEqual(1.1);
   });
 
+  it('knows the modifier keys by their Linux names', () => {
+    const data = analyzeKeyboardData(
+      makeRecording([
+        key(0.1, 'keydown', 'modifier', { keyLabel: 'Super', modifiers: { meta: true } }),
+        key(0.2, 'keydown', 'shortcut', { keyLabel: 'K', modifiers: { meta: true } }),
+      ]),
+    );
+
+    expect(data.comboEvents.map((combo) => combo.keys)).toEqual([['⌘', 'K']]);
+  });
+
   it('creates clean shortcut combinations from safe labels', () => {
     const data = analyzeKeyboardData(
       makeRecording([

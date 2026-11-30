@@ -80,6 +80,7 @@ const MODIFIER_KEY_LABELS = new Set([
   'Cmd',
   'Command',
   'Meta',
+  'Super',
   '⌘',
   'Ctrl',
   'Control',
@@ -147,6 +148,7 @@ function normalizeModifierLabel(label: string): string {
     case 'Cmd':
     case 'Command':
     case 'Meta':
+    case 'Super':
       return '⌘';
     case 'Ctrl':
     case 'Control':

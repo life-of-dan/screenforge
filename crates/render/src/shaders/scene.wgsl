@@ -2,6 +2,7 @@
 
 struct Look {
     media: vec4f,         // x, y, width, height on the canvas
+    window: vec4f,        // the same of the recording with its window bar
     crop: vec4f,          // u, v, width, height in the recording
     camera: vec4f,        // opacity, unused, unused, pixels of the recording per unzoomed pixel
     back: array<vec4f, 3>, // rows of the way from the canvas back to the unzoomed recording
@@ -11,6 +12,10 @@ struct Look {
     stops: array<vec4f, 4>, // color, position
     yuv: array<vec4f, 3>, // rows of the conversion to RGB
     yuv_offset: vec4f,
+    iris: vec4f,          // clear radius, feather, amount, fade
+    looked_at: vec4f,     // x, y, direction that is nearer
+    bounds: vec4f,        // left, top, right, bottom of what the recording may cover
+    flat: array<vec4f, 2>, // rows of where a point is before it leans back; far end
 }
 
 @group(0) @binding(0) var<uniform> look: Look;
@@ -18,6 +23,7 @@ struct Look {
 @group(0) @binding(2) var luma: texture_2d<f32>;
 @group(0) @binding(3) var chroma: texture_2d<f32>;
 @group(0) @binding(4) var wallpaper: texture_2d<f32>;
+@group(0) @binding(5) var window_bar: texture_2d<f32>;
 
 @vertex
 fn full(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
@@ -133,6 +139,25 @@ fn video(content: vec2f, right: vec2f, down: vec2f) -> vec3f {
     return sum / f32(taps * taps);
 }
 
+// How light a cinematic zoom leaves a point of the unzoomed recording.
+fn light(content: vec2f) -> f32 {
+    let amount = look.iris.z;
+    if amount <= 0.001 {
+        return 1.0;
+    }
+    let p = vec3f(content, 1.0);
+    let at = vec2f(dot(look.flat[0].xyz, p), dot(look.flat[1].xyz, p));
+    let away = at - look.looked_at.xy;
+    let falloff = smoothstep(look.iris.x, look.iris.x + look.iris.y, length(away));
+    var far = 0.0;
+    if all(at >= look.bounds.xy) && all(at <= look.bounds.zw) {
+        let part = -dot(away, look.looked_at.zw) / look.flat[0].w;
+        far = smoothstep(0.06, 0.62, clamp(part, 0.0, 1.0));
+    }
+    let darker = falloff * amount * look.iris.w * (0.34 + far * 0.08);
+    return clamp(1.0 - darker + (1.0 - falloff) * amount * 0.016, 0.58, 1.012);
+}
+
 @fragment
 fn compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
     if look.canvas.z < 0.5 {
@@ -148,14 +173,23 @@ fn compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let right = (vec2f(look.back[0].x, look.back[1].x) - content.xy * look.back[2].x) / content.z;
     let down = (vec2f(look.back[0].y, look.back[1].y) - content.xy * look.back[2].y) / content.z;
     if look.shadow.z > 0.0 {
-        let box = look.media + vec4f(0.0, look.shadow.y, 0.0, 0.0);
+        let box = look.window + vec4f(0.0, look.shadow.y, 0.0, 0.0);
         let dark = clamp(shadow(content.xy, box, max(look.shadow.x, 0.01), look.shadow.w), 0.0, 1.0);
         color *= 1.0 - look.shadow.z * dark * opacity;
     }
-    let edge = rounded(content.xy, look.media, look.shadow.w) * 2.0 / (length(right) + length(down));
+    let edge = rounded(content.xy, look.window, look.shadow.w) * 2.0 / (length(right) + length(down));
     let cover = clamp(0.5 - edge, 0.0, 1.0);
     if cover > 0.0 {
-        color = mix(color, video(content.xy, right, down), cover * opacity);
+        var shown = video(content.xy, right, down);
+        let bar = look.media.y - look.window.y;
+        if bar > 0.01 {
+            let at_bar = (content.xy - look.window.xy) / vec2f(look.window.z, bar);
+            let pixels = vec2f(textureDimensions(window_bar)) / vec2f(look.window.z, bar);
+            let level = log2(max(max(length(right), length(down)) * pixels.x, 1.0));
+            let over = textureSampleLevel(window_bar, smooth_sampler, at_bar, level);
+            shown = mix(shown, over.rgb, clamp(look.media.y - content.y + 0.5, 0.0, 1.0));
+        }
+        color = mix(color, shown * light(content.xy), cover * opacity);
     }
     return vec4f(color, 1.0);
 }

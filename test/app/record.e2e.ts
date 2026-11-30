@@ -293,12 +293,12 @@ async function tryIt(main: Page, pattern: () => ChildProcess): Promise<void> {
   check('and what there was is kept', kept.durationMs > 800, kept.durationMs);
 
   // ── Discarding, screenshots ──────────────────────────────────────────────
+  const files = () => fs.readdirSync(path.join(data, 'recordings'));
+  const before = files().length;
   await toolbar.run("window.screenforge.startRecording('screen:0', null)");
-  const folder = path.join(data, 'recordings');
-  const before = fs.readdirSync(folder).length;
-  await sleep(500);
+  await until("the recording's file", () => files().length > before);
   await toolbar.run('window.screenforge.discardRecording()');
-  check('a discarded recording leaves no file', fs.readdirSync(folder).length === before - 1);
+  check('a discarded recording leaves no file', files().length === before, files());
   check('and the toolbar comes back', layers() === 1);
 
   pattern();
