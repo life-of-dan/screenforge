@@ -1,5 +1,10 @@
 import type { AppStore } from '../store';
-import type { CaptionSettings, ProjectCursorSettings, SavedProject } from '../types';
+import type {
+  CaptionSettings,
+  NativeExportRequest,
+  ProjectCursorSettings,
+  SavedProject,
+} from '../types';
 import { normalizeZoomClips } from './effects/zoom/clip';
 import { normalizeMotionClips } from './animation/motionClips';
 
@@ -150,6 +155,21 @@ export function createProjectSnapshotFromProject(project: SavedProject): Project
       timelineEnd: clip.timelineEnd ?? clip.duration ?? 60,
     })),
     motionClips: normalizeMotionClips(project.motionClips),
+  };
+}
+
+/** The project as the Rust app exports it. Captions are drawn only when they are to be burned in. */
+export function createNativeExportProject(
+  snapshot: ProjectSnapshot,
+  burnCaptions: boolean,
+): NativeExportRequest['project'] {
+  const { recordingName, recordingResult, captions, ...rest } = snapshot;
+  return {
+    ...rest,
+    id: 'export',
+    name: recordingName,
+    result: recordingResult,
+    captions: { ...captions, captionsEnabled: captions.captionsEnabled && burnCaptions },
   };
 }
 

@@ -1,3 +1,4 @@
+import './codegen';
 import { Application, Container, Ticker, type Renderer } from 'pixi.js';
 import type { PixiScene } from './types';
 import type { EdgeSmoothing } from '../../types';

@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { useStore } from '../store';
 import { prepareExportCapture } from '../lib/export/captureParams';
+import { createNativeExportProject, createProjectSnapshotFromState } from '../lib/project-snapshot';
 
 /**
  * With the chunked-export flag on, exports render through the chunk cache:
@@ -184,7 +185,42 @@ export function useVideoExport() {
       }
     };
 
+    // The Rust app draws the project itself, on the GPU, from what is saved of it.
+    const renderNatively = async (
+      renderProject: NonNullable<typeof window.screenforge.renderProject>,
+    ): Promise<ExportResult> => {
+      const snapshot = createProjectSnapshotFromState(useStore.getState());
+      if (!snapshot) {
+        throw new Error('No recording loaded');
+      }
+      setState({ ...INITIAL_STATE, status: 'encoding' });
+      const result = await renderProject({
+        jobId,
+        outputPath,
+        settings,
+        project: createNativeExportProject(snapshot, settings.burnCaptions === true),
+      });
+      assertNotCancelled();
+      return result;
+    };
+
+    const succeed = (result: ExportResult): string => {
+      activeJobIdRef.current = null;
+      setState((prev) => ({
+        ...prev,
+        status: 'success',
+        progress: 1,
+        error: null,
+        outputPath: result.outputPath,
+      }));
+      return result.outputPath;
+    };
+
     try {
+      if (window.screenforge.renderProject) {
+        return succeed(await renderNatively(window.screenforge.renderProject));
+      }
+
       const prepared = await prepareExportCapture(settings, assertNotCancelled);
       assertNotCancelled();
       const { effectiveFps, warnings } = prepared;
@@ -278,15 +314,7 @@ export function useVideoExport() {
         result = await renderAndMux(null);
       }
 
-      activeJobIdRef.current = null;
-      setState((prev) => ({
-        ...prev,
-        status: 'success',
-        progress: 1,
-        error: null,
-        outputPath: result.outputPath,
-      }));
-      return result.outputPath;
+      return succeed(result);
     } catch (error) {
       // Without Electron's "Error invoking remote method ..." wrapper, so the
       // person sees the actual reason.

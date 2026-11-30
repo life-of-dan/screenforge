@@ -127,3 +127,7 @@ native/bin/linux-*/
 
 # Rust build output
 target/
+
+# The Rust app: built pages, and what Tauri generates
+crates/app/dist/
+crates/app/gen/

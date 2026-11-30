@@ -395,7 +395,7 @@ export const CaptionWidget = () => {
   const segmentRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const isTranscribingRef = useRef(false);
 
-  const hasAudio = !!recordingResult?.audioPath;
+  const hasAudio = !!(recordingResult?.audioPath || recordingResult?.hasEmbeddedAudio);
 
   useEffect(() => {
     if (!activeSegmentId) {

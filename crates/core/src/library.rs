@@ -120,6 +120,71 @@ impl Library {
         Ok(now)
     }
 
+    /// Every project as it is on disk, newest first. Files that are not projects are left out.
+    pub fn all(&self) -> Result<Vec<Value>> {
+        let entries = match fs::read_dir(self.projects_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error).context("reading the projects"),
+        };
+        let mut projects: Vec<Value> = entries
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .filter_map(|path| serde_json::from_slice(&fs::read(path).ok()?).ok())
+            .filter(|project: &Value| project["id"].is_string() && project["result"].is_object())
+            .collect();
+        let when = |project: &Value| project["savedAt"].as_str().unwrap_or_default().to_owned();
+        projects.sort_by_key(|project| std::cmp::Reverse(when(project)));
+        Ok(projects)
+    }
+
+    /// Saves a project as the editor has it, with copies of its recordings. Returns it with where
+    /// they are now.
+    pub fn save(&self, mut project: Value) -> Result<Value> {
+        let id = project["id"]
+            .as_str()
+            .context("a project needs an id")?
+            .to_owned();
+        let path = self.path(&id)?;
+        let assets = self.projects_dir().join("assets");
+        fs::create_dir_all(&assets)?;
+        for (key, suffix) in ASSETS {
+            let source = project["result"][key].as_str().map(PathBuf::from);
+            let kept = match source {
+                Some(source) => Some(keep(&assets, &format!("{id}{suffix}"), &source)?),
+                None => {
+                    remove_others(&assets, &format!("{id}{suffix}"), None);
+                    None
+                }
+            };
+            if let Some(kept) = kept {
+                project["result"][key] = json!(kept);
+            }
+        }
+        write_atomic(&path, &serde_json::to_vec(&project)?)?;
+        Ok(project)
+    }
+
+    /// Deletes a project, its recordings and its earlier versions.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let path = self.path(id)?;
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("deleting {}", path.display()));
+            }
+            _ => {}
+        }
+        let assets = self.projects_dir().join("assets");
+        for (_, suffix) in ASSETS {
+            remove_others(&assets, &format!("{id}{suffix}"), None);
+        }
+        for backup in self.backups(id)? {
+            let _ = fs::remove_file(backup);
+        }
+        let _ = fs::remove_dir(self.backup_dir(id));
+        Ok(())
+    }
+
     fn backup_dir(&self, id: &str) -> PathBuf {
         self.projects_dir().join("backups").join(id)
     }
@@ -169,6 +234,51 @@ impl Library {
             .iter()
             .filter(|name| fs::remove_file(self.data_dir.join(name)).is_ok())
             .count()
+    }
+}
+
+/// Where a project names its recordings, and what their copies' names add to its id.
+const ASSETS: [(&str, &str); 3] = [
+    ("filePath", ""),
+    ("audioPath", "-audio"),
+    ("cameraPath", "-camera"),
+];
+
+/// Copies a recording into the library, in place of earlier ones, unless it is there already.
+fn keep(assets: &Path, stem: &str, source: &Path) -> Result<PathBuf> {
+    let extension = source
+        .extension()
+        .map_or_else(|| "webm".into(), |ext| ext.to_string_lossy().into_owned());
+    let name = format!("{stem}.{extension}");
+    let kept = assets.join(&name);
+    if source != kept {
+        // Whole or not at all: an interrupted copy must not pass for the recording.
+        let partial = assets.join(format!(".{name}.{}.tmp", std::process::id()));
+        fs::copy(source, &partial)
+            .and_then(|_| fs::rename(&partial, &kept))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&partial);
+            })
+            .with_context(|| format!("copying {}", source.display()))?;
+    }
+    remove_others(assets, stem, Some(&name));
+    Ok(kept)
+}
+
+/// Removes the copies of a recording but the one to keep.
+fn remove_others(assets: &Path, stem: &str, keep: Option<&str>) {
+    let Ok(entries) = fs::read_dir(assets) else {
+        return;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The id itself may have dots in it: "a" must not match the files of "a.b".
+        let is_one = name
+            .rsplit_once('.')
+            .is_some_and(|(found, _)| found == stem);
+        if is_one && Some(name.as_str()) != keep {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -301,6 +411,81 @@ mod tests {
             library.back_up("p1", b"{}").unwrap();
         }
         assert_eq!(library.backups("p1").unwrap().len(), KEPT_BACKUPS);
+    }
+
+    #[test]
+    fn saving_copies_the_recordings_and_replaces_earlier_copies() {
+        let (dir, library) = library();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            path
+        };
+        let assets = dir.path().join("projects/assets");
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(&assets)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let saved = library
+            .save(json!({
+                "id": "p2", "savedAt": "2026-02-01T00:00:00.000Z", "new": { "kept": true },
+                "result": {
+                    "filePath": file("one.webm", "1"), "audioPath": file("mic.wav", "a"),
+                    "duration": 1.0
+                }
+            }))
+            .unwrap();
+        assert_eq!(saved["result"]["filePath"], json!(assets.join("p2.webm")));
+        assert_eq!(saved["new"]["kept"], true);
+        assert_eq!(names(), ["p2-audio.wav", "p2.webm"]);
+
+        // Saved again as it came back, then with another recording and no microphone.
+        assert_eq!(library.save(saved.clone()).unwrap(), saved);
+        let mut next = saved;
+        next["result"] = json!({ "filePath": file("two.mp4", "2"), "duration": 1.0 });
+        library.save(next).unwrap();
+        assert_eq!(names(), ["p2.mp4"]);
+        assert_eq!(fs::read_to_string(assets.join("p2.mp4")).unwrap(), "2");
+
+        let all = library.all().unwrap();
+        assert_eq!((all.len(), &all[0]["id"]), (2, &json!("p2")));
+
+        library.delete("p2").unwrap();
+        library.delete("p2").unwrap();
+        assert!(names().is_empty());
+        assert_eq!(library.all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_recording_that_is_gone_fails_the_save_and_keeps_the_old_project() {
+        let (dir, library) = library();
+        let gone = json!({
+            "id": "p1", "name": "Changed", "savedAt": "2026-03-01T00:00:00.000Z",
+            "result": { "filePath": "/nonexistent/a.mp4", "duration": 1.0 }
+        });
+        assert!(library.save(gone).is_err());
+        assert_eq!(library.load("p1").unwrap().name, "One");
+        let left = fs::read_dir(dir.path().join("projects/assets")).unwrap();
+        assert_eq!(left.count(), 0);
+    }
+
+    #[test]
+    fn one_projects_files_are_not_anothers() {
+        let (dir, library) = library();
+        let source = dir.path().join("a.webm");
+        fs::write(&source, "x").unwrap();
+        for id in ["a", "a.b"] {
+            let result = json!({ "filePath": source, "duration": 1.0 });
+            library
+                .save(json!({ "id": id, "savedAt": "", "result": result }))
+                .unwrap();
+        }
+        library.delete("a").unwrap();
+        assert!(dir.path().join("projects/assets/a.b.webm").exists());
     }
 
     #[test]

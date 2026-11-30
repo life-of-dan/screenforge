@@ -577,6 +577,14 @@ export interface ExportResult {
   outputPath: string;
 }
 
+/** An export by the Rust app: it draws the project itself, with no page involved. */
+export interface NativeExportRequest {
+  jobId: string;
+  outputPath: string;
+  settings: ExportSettings;
+  project: Omit<SavedProject, 'savedAt' | 'thumbnail'>;
+}
+
 export interface ExportWorkspace {
   workspaceId: string;
 }
@@ -1057,6 +1065,10 @@ export interface ScreenforgeAPI {
     projectId: string,
   ) => Promise<{ filePath: string; duration: number }>;
   getPathForFile: (file: File) => string;
+  /** Rust app only: where its media server serves local files from. */
+  mediaBase?: string;
+  /** Rust app only: draws and writes the video. Reports through onExportProgress. */
+  renderProject?: (request: NativeExportRequest) => Promise<ExportResult>;
   openCameraPreview: (deviceId: string | null) => void;
   closeCameraPreview: () => void;
   getCameraPreviewDeviceId: () => Promise<string | null>;

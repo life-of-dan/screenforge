@@ -1,0 +1,43 @@
+[package]
+name = "screenforge-app"
+description = "The Screenforge app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "screenforge"
+path = "src/main.rs"
+
+[features]
+# The pages are built into the program. Without it they come from Vite's server.
+bundled = ["tauri/custom-protocol"]
+# Lets the tests drive the pages. Never in a release.
+inspect = ["tauri/devtools"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+screenforge-captions.workspace = true
+screenforge-core.workspace = true
+screenforge-media.workspace = true
+screenforge-render.workspace = true
+getrandom = "0.3"
+notify-rust = { version = "4", default-features = false, features = ["z"] }
+percent-encoding = "2"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

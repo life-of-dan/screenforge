@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Screenforge",
+  "identifier": "ai.screenforge.Screenforge",
+  "build": {
+    "devUrl": "http://127.0.0.1:5183",
+    "frontendDist": "./dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval' blob:",
+        "worker-src": "'self' blob:",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "img-src": "'self' data: blob: http://127.0.0.1:*",
+        "media-src": "'self' data: blob: http://127.0.0.1:*",
+        "connect-src": "'self' data: blob: ipc: http://ipc.localhost http://127.0.0.1:*"
+      }
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../build/icons/screenforge.png"]
+  }
+}

@@ -28,6 +28,9 @@ pub struct Probe {
     pub height: u32,
     pub color: ColorSpace,
     pub has_audio: bool,
+    pub fps: Option<f64>,
+    /// In seconds.
+    pub duration: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -129,7 +132,14 @@ impl Ffmpeg {
                 full_range: video["color_range"] == "pc",
             },
             has_audio: kind("audio").is_some(),
+            fps: rate(&video["avg_frame_rate"]).or_else(|| rate(&video["r_frame_rate"])),
+            duration: seconds(&parsed),
         })
+    }
+
+    /// How long a file is, of any kind, in seconds. None when it does not say.
+    pub fn duration(&self, file: &Path) -> Result<Option<f64>> {
+        Ok(seconds(&self.describe(file)?))
     }
 
     /// The sound as mono samples, from the recording's start. Empty when it has none.
@@ -289,6 +299,18 @@ impl Ffmpeg {
             errors,
         })
     }
+}
+
+/// A rate such as "30000/1001".
+fn rate(value: &Value) -> Option<f64> {
+    let (count, per) = value.as_str()?.split_once('/')?;
+    let rate = count.parse::<f64>().ok()? / per.parse::<f64>().ok()?;
+    (rate.is_finite() && rate > 0.0).then_some(rate)
+}
+
+fn seconds(described: &Value) -> Option<f64> {
+    let seconds = described["format"]["duration"].as_str()?.parse().ok()?;
+    (seconds > 0.0).then_some(seconds)
 }
 
 /// What the encoder needs before its input.
@@ -554,6 +576,20 @@ mod tests {
         assert!(filter.starts_with("anullsrc=r=48000:cl=stereo,atrim=duration=1.000000[p0];[1:a]"));
         assert!(filter.ends_with("[p0][p1][p2]concat=n=3:v=0:a=1[audio]"));
         assert_eq!(audio_filter(&[segment(0.0, 1.0, 1.0, false)]), None);
+    }
+
+    #[test]
+    fn rates_and_lengths_are_read_from_ffprobe() {
+        use serde_json::json;
+        assert_eq!(rate(&json!("60/1")), Some(60.0));
+        assert!((rate(&json!("30000/1001")).unwrap() - 29.97).abs() < 0.001);
+        assert_eq!(rate(&json!("0/0")), None);
+        assert_eq!(rate(&json!(null)), None);
+        assert_eq!(
+            seconds(&json!({ "format": { "duration": "2.5" } })),
+            Some(2.5)
+        );
+        assert_eq!(seconds(&json!({ "format": { "duration": "N/A" } })), None);
     }
 
     #[test]

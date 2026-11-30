@@ -12,9 +12,11 @@ pub fn data_dir() -> PathBuf {
     config_home().join("Screenforge")
 }
 
-/// Where caption models are kept, within the data folder.
+/// The folder of caption models, within the data folder.
+pub const MODELS: &str = "whisper-models";
+
 pub fn models_dir() -> PathBuf {
-    data_dir().join("whisper-models")
+    data_dir().join(MODELS)
 }
 
 fn config_home() -> PathBuf {

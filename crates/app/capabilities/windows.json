@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows",
+  "description": "The app's own pages: events, and dragging the window",
+  "windows": ["*"],
+  "permissions": ["core:event:default", "core:webview:default", "core:window:allow-start-dragging"]
+}
