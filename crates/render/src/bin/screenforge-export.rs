@@ -8,8 +8,8 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
 use screenforge_core::project::Project;
+use screenforge_media::Quality;
 use screenforge_render::export::{Options, Resolution, export, still};
-use screenforge_render::media::Quality;
 use serde_json::{Value, json};
 
 fn main() -> Result<()> {

@@ -5,9 +5,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use screenforge_core::project::Project;
+use screenforge_media::{Ffmpeg, Quality};
 use screenforge_render::export::{Options, Resolution, export, still};
 use screenforge_render::gpu::Gpu;
-use screenforge_render::media::{Ffmpeg, Quality};
 use serde_json::{Value, json};
 
 fn available() -> bool {

@@ -5,8 +5,8 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use screenforge_core::project::Project;
 use screenforge_core::{EditOperation, Library, apply_edits};
+use screenforge_media::Quality;
 use screenforge_render::export::{Options, Resolution, still};
-use screenforge_render::media::Quality;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

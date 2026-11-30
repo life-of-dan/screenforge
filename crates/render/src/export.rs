@@ -15,8 +15,8 @@ use screenforge_core::threads::{self, Role};
 
 use crate::gpu::{Gpu, Painter, Slot};
 use crate::layout::{self, FrameLayout};
-use crate::media::{Audio, Ffmpeg, Probe, Quality, Reader, WritePlan};
 use crate::scene::{Scene, not_supported};
+use screenforge_media::{Audio, Ffmpeg, Probe, Quality, Reader, WritePlan};
 
 /// How many frames each stage may be ahead.
 const AHEAD: usize = 4;

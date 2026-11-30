@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
+use screenforge_media::ColorSpace;
 use wgpu::util::DeviceExt;
 
 use crate::motion::Pointer;
@@ -71,13 +72,6 @@ impl Gpu {
             name: adapter.get_info().name,
         })
     }
-}
-
-/// How a recording stores color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ColorSpace {
-    pub hd: bool,
-    pub full_range: bool,
 }
 
 #[repr(C)]

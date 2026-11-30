@@ -12,6 +12,11 @@ pub fn data_dir() -> PathBuf {
     config_home().join("Screenforge")
 }
 
+/// Where caption models are kept, within the data folder.
+pub fn models_dir() -> PathBuf {
+    data_dir().join("whisper-models")
+}
+
 fn config_home() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);

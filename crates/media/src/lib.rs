@@ -9,7 +9,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use screenforge_core::project::{MediaSegment, Project};
 use serde_json::Value;
 
-use crate::gpu::ColorSpace;
+/// How a recording stores color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorSpace {
+    pub hd: bool,
+    pub full_range: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct Ffmpeg {
@@ -71,9 +76,17 @@ impl Ffmpeg {
         Ok(())
     }
 
-    pub fn probe(&self, file: &Path) -> Result<Probe> {
+    /// What ffprobe knows of a file.
+    fn describe(&self, file: &Path) -> Result<Value> {
         let output = Command::new(&self.ffprobe)
-            .args(["-v", "error", "-of", "json", "-show_streams"])
+            .args([
+                "-v",
+                "error",
+                "-of",
+                "json",
+                "-show_streams",
+                "-show_format",
+            ])
             .arg(file)
             .stdin(Stdio::null())
             .output()
@@ -85,7 +98,20 @@ impl Ffmpeg {
                 last_lines(&output.stderr)
             );
         }
-        let parsed: Value = serde_json::from_slice(&output.stdout)?;
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    fn probe_streams(&self, file: &Path) -> Result<Vec<String>> {
+        let found = self.describe(file)?;
+        let streams = found["streams"].as_array().map_or(&[][..], Vec::as_slice);
+        Ok(streams
+            .iter()
+            .filter_map(|stream| stream["codec_type"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    pub fn probe(&self, file: &Path) -> Result<Probe> {
+        let parsed = self.describe(file)?;
         let streams = parsed["streams"].as_array().cloned().unwrap_or_default();
         let kind = |name: &str| streams.iter().find(|stream| stream["codec_type"] == name);
         let video = kind("video").ok_or_else(|| anyhow!("{} has no video", file.display()))?;
@@ -104,6 +130,39 @@ impl Ffmpeg {
             },
             has_audio: kind("audio").is_some(),
         })
+    }
+
+    /// The sound as mono samples, from the recording's start. Empty when it has none.
+    pub fn read_sound(&self, file: &Path, rate: usize) -> Result<Vec<f32>> {
+        let output = self
+            .command()
+            .arg("-i")
+            .arg(file)
+            .args(["-vn", "-sn", "-map", "0:a:0?"])
+            // Sound that starts late stays late, and gaps in it stay gaps.
+            .args(["-af", "aresample=async=1:first_pts=0", "-ac", "1"])
+            .args(["-ar", &rate.to_string(), "-f", "f32le", "pipe:1"])
+            .stdin(Stdio::null())
+            .output()
+            .context("FFmpeg did not start")?;
+        if !output.status.success() {
+            // Having nothing to map is not a fault.
+            if self.probe_streams(file)?.iter().all(|kind| kind != "audio") {
+                return Ok(Vec::new());
+            }
+            bail!(
+                "{} cannot be heard: {}",
+                file.display(),
+                last_lines(&output.stderr)
+            );
+        }
+        Ok(output
+            .stdout
+            .as_chunks()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect())
     }
 
     /// The first encoder that really encodes here: being listed does not mean the GPU has it.

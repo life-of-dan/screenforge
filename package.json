@@ -27,6 +27,7 @@
     "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
     "build:mcp": "cargo build --release -p screenforge-mcp",
     "build:export": "cargo build --release -p screenforge-render",
+    "build:captions": "cargo build --release -p screenforge-captions --features vulkan",
     "bench:export": "node scripts/bench-export.mjs",
     "verify:packaged:export": "node scripts/verify-packaged-export.mjs",
     "test:unit:watch": "vitest",
