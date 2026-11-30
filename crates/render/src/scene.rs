@@ -5,6 +5,7 @@ use screenforge_core::project::{MaskClip, MediaSegment, Project, ZoomClip};
 use screenforge_core::timeline::segment_at;
 use serde_json::{Value, json};
 
+use crate::captions::{Captions, Shown};
 use crate::layout::{self, FrameLayout, Geometry, Rect};
 use crate::motion::{
     Camera, CameraRules, CameraTransform, Cursor, CursorRules, Pointer, Track, camera_target,
@@ -62,6 +63,7 @@ pub struct Frame {
     pub sprites: Vec<Sprite>,
     pub covers: Vec<Cover>,
     pub sharpen: f64,
+    pub caption: Option<Shown>,
 }
 
 /// The look that stays the same for the whole video.
@@ -86,6 +88,7 @@ pub struct Scene {
     zooms: Vec<ZoomClip>,
     masks: Vec<MaskClip>,
     moves: Moves,
+    captions: Option<Captions>,
     frame: FrameLayout,
     /// The recording's size once scaled to the canvas.
     scaled: (f64, f64),
@@ -208,11 +211,6 @@ pub fn not_supported(project: &Project) -> Vec<String> {
         group("keyboard")["enabled"] == true && shortcuts,
         "keyboard overlay",
     );
-    let captions = group("captions");
-    let lines = captions["segments"]
-        .as_array()
-        .is_some_and(|lines| !lines.is_empty());
-    need(captions["captionsEnabled"] == true && lines, "captions");
     need(!project.text_clips.is_empty(), "text");
     need(filled("musicClips"), "music");
     let cursor = group("cursor");
@@ -302,6 +300,15 @@ impl Scene {
             zooms,
             masks: project.mask_clips.clone(),
             moves: Moves::read(project),
+            captions: Captions::read(
+                project,
+                Rect {
+                    x: shift.0,
+                    y: shift.1,
+                    width: geometry.canvas.0,
+                    height: geometry.canvas.1,
+                },
+            ),
             scaled,
             render_scale,
             shift,
@@ -367,6 +374,7 @@ impl Scene {
                 sprites: Vec::new(),
                 covers: Vec::new(),
                 sharpen: 0.0,
+                caption: None,
             };
         };
         let place = self.track.place(t).map(|place| (place.x, place.y));
@@ -438,6 +446,7 @@ impl Scene {
             sprites,
             covers,
             sharpen,
+            caption: self.captions.as_mut().and_then(|captions| captions.at(t)),
         }
     }
 
@@ -631,9 +640,8 @@ mod tests {
         let missing = not_supported(&project(json!({
             "textClips": [{ "id": "t", "start": 0, "end": 1, "content": "x", "x": 0, "y": 0, "width": 1 }],
             "cursor": { "effect": "spotlight" },
-            "captions": { "captionsEnabled": true, "segments": [{}] },
         })));
-        assert_eq!(missing, ["captions", "text", "cursor effect"]);
+        assert_eq!(missing, ["text", "cursor effect"]);
     }
 
     #[test]

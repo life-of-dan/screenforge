@@ -2,11 +2,14 @@
 //!
 //! Nothing here touches a window or the display server.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
 use screenforge_media::ColorSpace;
 use wgpu::util::DeviceExt;
 
+use crate::captions::{Picture, Shown};
 use crate::motion::Pointer;
 use crate::moves::{self, Matrix};
 use crate::scene::{Background, Frame, Look};
@@ -98,6 +101,15 @@ struct Mark {
     look: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Label {
+    area: [f32; 4],
+    uv: [f32; 4],
+    color: [f32; 4],
+    corner: [f32; 2],
+}
+
 /// A finished frame on its way out of the GPU.
 pub struct Slot {
     buffer: wgpu::Buffer,
@@ -119,6 +131,9 @@ pub struct Painter {
     compose_group: wgpu::BindGroup,
     mark: wgpu::RenderPipeline,
     mark_group: wgpu::BindGroup,
+    label: wgpu::RenderPipeline,
+    /// The letters last drawn, which the next frame mostly draws again.
+    letters: Mutex<Option<(Arc<Picture>, wgpu::BindGroup)>>,
     cover: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     sharpen: wgpu::RenderPipeline,
@@ -222,6 +237,14 @@ impl Painter {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         };
+        let label_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2
+        ];
+        let label_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Label>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &label_attributes,
+        };
         let compose = pipeline("compose", "full", "compose", None, &[]);
         let mark = pipeline(
             "mark",
@@ -287,6 +310,14 @@ impl Painter {
             nv12_size: uniform_buffer(device, &[look.width, look.height, stride, 0]),
             picture: canvas("picture"),
             spare: [canvas("spare 1"), canvas("spare 2")],
+            label: pipeline(
+                "label",
+                "label",
+                "label_pixel",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                &[Some(label_layout)],
+            ),
+            letters: Mutex::new(None),
             cover: pipeline(
                 "cover",
                 "cover_corner",
@@ -556,9 +587,68 @@ impl Painter {
         if frame.sharpen > 0.001 {
             let strength = [0.0, 0.0, frame.sharpen as f32, 0.0];
             over_all(encoder, &self.sharpen, &picture, &spare[0], strength);
+            self.caption(encoder, frame, &spare[0]);
             return Ok(&self.spare[0]);
         }
+        self.caption(encoder, frame, &picture);
         Ok(&self.picture)
+    }
+
+    /// Draws the caption over the finished picture.
+    fn caption(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        picture: &wgpu::TextureView,
+    ) {
+        let Some(shown) = &frame.caption else {
+            return;
+        };
+        let letters = &shown.picture;
+        let device = &self.gpu.device;
+        let mut held = self.letters.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref().is_none_or(|(drawn, _)| drawn != letters) {
+            let texture = device.create_texture_with_data(
+                &self.gpu.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("letters"),
+                    size: extent(letters.width, letters.height, 1),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &letters.pixels,
+            );
+            let group = group(
+                device,
+                &self.label.get_bind_group_layout(0),
+                &[
+                    self.placed.as_entire_binding(),
+                    wgpu::BindingResource::Sampler(&self.sampler),
+                    wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                ],
+            );
+            *held = Some((Arc::clone(letters), group));
+        }
+        let Some((_, group)) = held.as_ref() else {
+            return;
+        };
+        let labels = labels(shown);
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("labels"),
+            contents: bytemuck::cast_slice(&labels),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        pass(encoder, picture, false, |pass| {
+            pass.set_pipeline(&self.label);
+            pass.set_bind_group(0, group, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..4, 0..labels.len() as u32);
+        });
     }
 
     fn upload(&self, video: &[u8]) -> Result<()> {
@@ -585,6 +675,37 @@ impl Painter {
         }
         Ok(())
     }
+}
+
+/// The pill, then each word in its color.
+fn labels(shown: &Shown) -> Vec<Label> {
+    let picture = &shown.picture;
+    let pill = picture.pill.map(|pill| {
+        let area = pill.area;
+        Label {
+            area: [area.x, area.y, area.width, area.height].map(|v| v as f32),
+            uv: [0.0; 4],
+            color: pill.color,
+            corner: [pill.radius as f32, 0.0],
+        }
+    });
+    let words = picture.words.iter().zip(&shown.colors);
+    let words = words.map(|((from, to), color)| {
+        let (from, to) = (*from as f32, (*to as f32).min(picture.width as f32));
+        let width = picture.width as f32;
+        Label {
+            area: [
+                picture.x as f32 + from,
+                picture.y as f32,
+                to - from,
+                picture.height as f32,
+            ],
+            uv: [from / width, 0.0, (to - from) / width, 1.0],
+            color: *color,
+            corner: [0.0, 1.0],
+        }
+    });
+    pill.into_iter().chain(words).collect()
 }
 
 /// A matrix as a shader has it.

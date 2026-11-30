@@ -247,6 +247,49 @@ fn cover_pixel(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return vec4f(behind, 1.0) * cover.canvas.z;
 }
 
+// ── Captions ─────────────────────────────────────────────────────────────
+
+struct Label {
+    @location(0) area: vec4f,
+    @location(1) uv: vec4f,
+    @location(2) color: vec4f,  // premultiplied
+    @location(3) corner: vec2f, // corner radius, 1 for letters
+}
+
+struct LabelPixel {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) area: vec4f,
+    @location(2) @interpolate(flat) color: vec4f,
+    @location(3) @interpolate(flat) corner: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> label_canvas: Placed;
+@group(0) @binding(1) var label_sampler: sampler;
+@group(0) @binding(2) var letters: texture_2d<f32>;
+
+@vertex
+fn label(@builtin(vertex_index) index: u32, item: Label) -> LabelPixel {
+    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+    let clip = (item.area.xy + corner * item.area.zw) / label_canvas.canvas.xy * 2.0 - 1.0;
+    var out: LabelPixel;
+    out.position = vec4f(clip.x, -clip.y, 0.0, 1.0);
+    out.uv = item.uv.xy + corner * item.uv.zw;
+    out.area = item.area;
+    out.color = item.color;
+    out.corner = item.corner;
+    return out;
+}
+
+@fragment
+fn label_pixel(in: LabelPixel) -> @location(0) vec4f {
+    if in.corner.y > 0.5 {
+        return textureSampleLevel(letters, label_sampler, in.uv, 0.0) * in.color;
+    }
+    let edge = rounded(in.position.xy, in.area, in.corner.x);
+    return in.color * clamp(0.5 - edge, 0.0, 1.0);
+}
+
 // ── Passes over the whole picture ────────────────────────────────────────
 
 struct Pass {
