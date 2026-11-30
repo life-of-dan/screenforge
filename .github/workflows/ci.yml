@@ -101,3 +101,12 @@ jobs:
 
       - name: Run unit tests
         run: bun run test:unit
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint Rust
+        run: bun run lint:rust
+
+      - name: Run Rust tests
+        run: cargo test --workspace --locked

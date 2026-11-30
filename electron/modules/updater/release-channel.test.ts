@@ -18,7 +18,7 @@ describe('resolveUpdateChannel', () => {
     expect(resolveUpdateChannel({ earlyUpdates: true, betaFlag: false })).toBe('beta');
   });
 
-  it('is beta when PostHog puts this install in the beta', () => {
+  it('is beta when the beta-updates flag is on', () => {
     expect(resolveUpdateChannel({ earlyUpdates: false, betaFlag: true })).toBe('beta');
   });
 

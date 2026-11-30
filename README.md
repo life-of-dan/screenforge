@@ -147,9 +147,22 @@ macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linu
 | `bun run test:unit` | Unit tests |
 | `bun run test:export` | Export pipeline tests |
 | `bun run make` | Build installers for your platform |
+| `bun run test:rust` | Rust tests |
+| `bun run build:mcp` | Build the MCP server |
 | `bun run make:arch` | Build a pacman package (Arch Linux, x64) |
 
 Builds from forks ship with auto-update turned off.
+
+### Editing with Claude (MCP)
+
+Screenforge has its own MCP server, so Claude can edit your saved projects: cut, change speed, add zooms, text and masks, and change the frame, cursor, camera, keyboard and caption settings.
+
+```bash
+bun run build:mcp        # needs Rust 1.90+
+claude mcp add screenforge -- "$PWD/target/release/screenforge-mcp"
+```
+
+It works on the project files and sends nothing anywhere. Save or close a project in the app before Claude edits it: the app does not yet pick up outside edits to a project it has open. Each edit keeps the version before it, and Claude can undo.
 
 ### Arch Linux
 

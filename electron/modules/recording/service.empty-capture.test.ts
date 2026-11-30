@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-// A 0.7.0 macOS report (PostHog, 2026-11-09): a window recording started only
+// A 0.7.0 macOS report (2026-11-09): a window recording started only
 // after the 8s ready timeout, ScreenCaptureKit never delivered a frame, the
 // helper still exited 0, and the app saved a "59s" recording backed by an empty
 // file, whose export then failed with "416 Requested Range Not Satisfiable".

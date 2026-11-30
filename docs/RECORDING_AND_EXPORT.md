@@ -95,7 +95,7 @@ The export runs in a hidden Electron `BrowserWindow` so the UI stays responsive.
 
 ### Chunked export and pre-rendering
 
-All of this runs only while the `chunked-export` feature flag is on (PostHog; on in development builds, forced with `SCREENFORGE_FEATURE_CHUNKED_EXPORT=1` or `0`). With the flag off, Export renders the whole video in one pass exactly as before: nothing is pre-rendered, nothing is cached, and the top bar and export dialog show no progress.
+All of this runs only while the `chunked-export` feature flag is on (on in development builds, forced with `SCREENFORGE_FEATURE_CHUNKED_EXPORT=1` or `0`). With the flag off, Export renders the whole video in one pass exactly as before: nothing is pre-rendered, nothing is cached, and the top bar and export dialog show no progress.
 
 The timeline is cut into 2-second chunks. Each export renders only the chunks that changed since the last export, stores them, and joins all chunks without re-encoding. While you edit, the app pre-renders missing chunks in the background with the last-used export settings, throttled to half speed and at low priority, so Export usually only has to join them. It pauses during playback and scrubbing, restarts about a second after an edit, and runs on mains power or on battery with at least 30% left (`electron/modules/export/power.ts`). The top bar shows its progress next to Export.
 

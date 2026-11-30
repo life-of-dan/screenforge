@@ -15,13 +15,51 @@ bun run test:all           # Both test suites
 bun run test:unit:watch    # Vitest watch mode
 bun run make               # Build distributable installers
 bun run package            # Package the app
+bun run test:rust          # Rust tests (cargo test --workspace)
+bun run lint:rust          # Clippy, warnings as errors
+bun run build:mcp          # The MCP server: target/release/screenforge-mcp
 ```
 
-Always run `bun run lint` and `bun run format` after writing code.
+Always run `bun run lint` and `bun run format` after writing TypeScript, and `cargo fmt --all` and
+`bun run lint:rust` after writing Rust. Use bun, not npm or pnpm. The app has no telemetry: do not
+add analytics, error reporting, identifiers or remote flags.
+
+## Safety: never try compositor code on the live session
+
+Code that speaks Wayland protocols (capture, toplevel export, layer-shell, virtual input) runs only
+under `scripts/hypr-sandbox.sh`, a throwaway Hyprland that cannot reach the session. A probe of
+`ext_image_copy_capture` **pointer cursor sessions** crashed a live Hyprland 0.57.2 and took every
+open app with it; the same requests pass in the sandbox, so passing there is not proof. Never ask
+Hyprland for a pointer cursor session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`)
+is fine.
 
 ## Architecture
 
-Screenforge is an Electron desktop app for screen recording with automatic zoom/cursor tracking. Video processing runs through a bundled FFmpeg.
+Screenforge is moving from Electron to Rust. `docs/RUST_MIGRATION.md` has the plan, the measurements
+behind it and what is done. Until the Rust app is complete **Electron still runs the app**, so both
+halves below are live.
+
+### Rust crates (`crates/`)
+
+| Crate | What it holds |
+|---|---|
+| `core` | Project model, timeline edits, on-disk library, thread placement. No screen, GPU or window |
+| `hypr` | Hyprland's monitors, windows (by stacking order) and pointer. Reads its IPC socket only |
+| `mcp` | `screenforge-mcp`, the MCP server Claude edits projects with |
+
+- Every edit goes through `screenforge_core::apply_edits`: all operations or none. Add an operation
+  there, not in `mcp`, so the app and Claude mean the same thing by it.
+- Project structs keep what they do not know in `extra` (`#[serde(flatten)]`). Never drop it.
+- Save through `Library::save_edit`, which checks the revision and keeps a backup.
+- Threads start through `screenforge_core::threads::spawn` with a `Role`, which places them on
+  fast or efficiency cores. Bulk work uses `threads::bulk_pool()`.
+- In `mcp`, standard output carries the protocol: never print to it.
+- Times are seconds. Timeline time and recording time differ once there are cuts or speed changes;
+  convert with `MediaSegment::source_at`.
+
+### Electron app
+
+The current app is an Electron desktop app for screen recording with automatic zoom/cursor tracking. Video processing runs through a bundled FFmpeg.
 
 ### Process Split
 

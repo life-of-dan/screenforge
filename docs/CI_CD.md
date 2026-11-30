@@ -94,7 +94,7 @@ The webhook payload includes:
 Every release reaches the beta channel first and everyone else only once it is promoted.
 
 - New builds upload their updater files to `updates/beta/<platform>/<arch>` only; the release feed (`updates/release/...`) is untouched until promotion.
-- An install reads the beta feed when the user turned on Settings → Updates → "Get early updates", or the `beta-updates` PostHog flag is on for it (target people or a percentage in PostHog). `SCREENFORGE_UPDATE_CHANNEL=beta|stable` overrides both, for testing.
+- An install reads the beta feed when the user turned on Settings → Updates → "Get early updates", or `SCREENFORGE_FEATURE_BETA_UPDATES=1` is set. `SCREENFORGE_UPDATE_CHANNEL=beta|stable` overrides both, for testing.
 - Before letting Squirrel download, the app reads the feed itself and only updates to a newer version, so leaving the beta never installs an older build.
 - **Publish to beta:** publish the draft GitHub release as it is (it is a pre-release).
 - **Promote to everyone:** run `scripts/promote-release.sh X.Y.Z` with your own `gh` login, or untick "Set as a pre-release" on each platform's release. Edits made with a workflow's `GITHUB_TOKEN` don't start workflows, so promotion has to come from a person (or a PAT).

@@ -27,9 +27,11 @@ bun run lint         # ESLint
 bun run format       # Prettier write
 bun run test:unit    # Vitest unit tests
 bun run test:export  # Export pipeline tests
+bun run test:rust    # Rust tests (needs Rust 1.90+)
+bun run lint:rust    # Clippy
 ```
 
-All four should pass. CI runs `bun run lint` and `bun run test:unit` on every
+All six should pass. CI runs `bun run lint` and `bun run test:unit` on every
 PR, plus a secret scan that fails if a commit contains a credential.
 
 Release, signing and upload workflows only run in the upstream
