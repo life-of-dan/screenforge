@@ -3,7 +3,8 @@
 struct Look {
     media: vec4f,         // x, y, width, height on the canvas
     crop: vec4f,          // u, v, width, height in the recording
-    camera: vec4f,        // scale, offset x, offset y, pixels of the recording per canvas pixel
+    camera: vec4f,        // opacity, unused, unused, pixels of the recording per unzoomed pixel
+    back: array<vec4f, 3>, // rows of the way from the canvas back to the unzoomed recording
     shadow: vec4f,        // sigma, offset, opacity, corner radius
     canvas: vec4f,        // width, height, 1 when there is video, background kind
     gradient: vec4f,      // direction x, y, length, number of stops
@@ -96,25 +97,34 @@ fn video_at(uv: vec2f) -> vec3f {
     );
 }
 
-fn video(content: vec2f) -> vec3f {
+// Where a canvas pixel is in the unzoomed recording, and below 0 for one behind the viewer.
+fn unplaced(at: vec2f) -> vec3f {
+    let p = vec3f(at, 1.0);
+    let w = dot(look.back[2].xyz, p);
+    return vec3f(dot(look.back[0].xyz, p) / w, dot(look.back[1].xyz, p) / w, w);
+}
+
+// The recording at `content`, over the area one canvas pixel covers: `right` and `down` are its
+// sides.
+fn video(content: vec2f, right: vec2f, down: vec2f) -> vec3f {
     let inside = (content - look.media.xy) / look.media.zw;
     // Stay half a texel inside the crop, so cropped-off pixels cannot bleed in.
     let texel = 0.5 / vec2f(textureDimensions(luma));
     let low = look.crop.xy + texel;
     let high = look.crop.xy + look.crop.zw - texel;
     let uv = look.crop.xy + inside * look.crop.zw;
-    let pixels = look.camera.w / look.camera.x;
+    let pixels = look.camera.w * max(length(right), length(down));
     if pixels <= 1.05 {
         return video_at(clamp(uv, low, high));
     }
     // Shrunk: average over the pixels one canvas pixel covers.
     let taps = i32(clamp(ceil(pixels), 2.0, 4.0));
-    let spread = pixels / vec2f(textureDimensions(luma));
+    let spread = look.crop.zw / look.media.zw;
     var sum = vec3f(0.0);
     for (var y = 0; y < taps; y++) {
         for (var x = 0; x < taps; x++) {
             let offset = (vec2f(f32(x), f32(y)) + 0.5) / f32(taps) - 0.5;
-            sum += video_at(clamp(uv + offset * spread, low, high));
+            sum += video_at(clamp(uv + (offset.x * right + offset.y * down) * spread, low, high));
         }
     }
     return sum / f32(taps * taps);
@@ -126,15 +136,23 @@ fn compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
     var color = background(at.xy);
-    let content = (at.xy - look.camera.yz) / look.camera.x;
+    let opacity = look.camera.x;
+    let content = unplaced(at.xy);
+    if content.z <= 0.0 || opacity <= 0.0 {
+        return vec4f(color, 1.0);
+    }
+    // How far one canvas pixel is there: exact where nothing is tilted.
+    let right = (vec2f(look.back[0].x, look.back[1].x) - content.xy * look.back[2].x) / content.z;
+    let down = (vec2f(look.back[0].y, look.back[1].y) - content.xy * look.back[2].y) / content.z;
     if look.shadow.z > 0.0 {
         let box = look.media + vec4f(0.0, look.shadow.y, 0.0, 0.0);
-        color *= 1.0 - look.shadow.z * clamp(shadow(content, box, max(look.shadow.x, 0.01), look.shadow.w), 0.0, 1.0);
+        let dark = clamp(shadow(content.xy, box, max(look.shadow.x, 0.01), look.shadow.w), 0.0, 1.0);
+        color *= 1.0 - look.shadow.z * dark * opacity;
     }
-    let edge = rounded(content, look.media, look.shadow.w) * look.camera.x;
+    let edge = rounded(content.xy, look.media, look.shadow.w) * 2.0 / (length(right) + length(down));
     let cover = clamp(0.5 - edge, 0.0, 1.0);
     if cover > 0.0 {
-        color = mix(color, video(content), cover);
+        color = mix(color, video(content.xy, right, down), cover * opacity);
     }
     return vec4f(color, 1.0);
 }
@@ -154,9 +172,22 @@ struct MarkPixel {
     @location(2) @interpolate(flat) size: vec2f,
 }
 
-@group(0) @binding(0) var<uniform> mark_canvas: vec4f;
+struct Placed {
+    canvas: vec4f,          // width, height, opacity
+    place: array<vec4f, 3>, // rows of where motion puts a canvas point
+}
+
+@group(0) @binding(0) var<uniform> placed: Placed;
 @group(0) @binding(1) var mark_sampler: sampler;
 @group(0) @binding(2) var cursors: texture_2d_array<f32>;
+
+fn placed_at(point: vec2f, canvas: vec4f, place: array<vec4f, 3>) -> vec4f {
+    let p = vec3f(point, 1.0);
+    let w = dot(place[2].xyz, p);
+    let x = dot(place[0].xyz, p) / canvas.x * 2.0 - w;
+    let y = dot(place[1].xyz, p) / canvas.y * 2.0 - w;
+    return vec4f(x, -y, 0.0, w);
+}
 
 @vertex
 fn mark(@builtin(vertex_index) index: u32, item: Mark) -> MarkPixel {
@@ -173,8 +204,7 @@ fn mark(@builtin(vertex_index) index: u32, item: Mark) -> MarkPixel {
         offset = vec2f(local.x * c - local.y * s, local.x * s + local.y * c);
         out.uv = corner;
     }
-    let clip = (item.at + offset) / mark_canvas.xy * 2.0 - 1.0;
-    out.position = vec4f(clip.x, -clip.y, 0.0, 1.0);
+    out.position = placed_at(item.at + offset, placed.canvas, placed.place);
     out.look = item.look;
     out.size = item.size;
     return out;
@@ -184,9 +214,9 @@ fn mark(@builtin(vertex_index) index: u32, item: Mark) -> MarkPixel {
 fn mark_pixel(in: MarkPixel) -> @location(0) vec4f {
     if in.look.y < 0.0 {
         let ring = abs(length(in.uv) - in.size.x) - in.size.y * 0.5;
-        return vec4f(1.0) * clamp(0.5 - ring, 0.0, 1.0) * in.look.x;
+        return vec4f(1.0) * clamp(0.5 - ring, 0.0, 1.0) * in.look.x * placed.canvas.z;
     }
-    return textureSample(cursors, mark_sampler, in.uv, u32(in.look.y)) * in.look.x;
+    return textureSample(cursors, mark_sampler, in.uv, u32(in.look.y)) * in.look.x * placed.canvas.z;
 }
 
 // ── Masks ────────────────────────────────────────────────────────────────
@@ -194,7 +224,8 @@ fn mark_pixel(in: MarkPixel) -> @location(0) vec4f {
 struct CoverUniform {
     area: vec4f,
     color: vec4f,       // alpha 1 is a color, 0 a blur
-    canvas: vec4f,      // width, height, sigma
+    canvas: vec4f,      // width, height, opacity
+    place: array<vec4f, 3>,
 }
 
 @group(0) @binding(0) var<uniform> cover: CoverUniform;
@@ -204,16 +235,16 @@ struct CoverUniform {
 @vertex
 fn cover_corner(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     let corner = vec2f(f32(index & 1u), f32(index >> 1u));
-    let clip = (cover.area.xy + corner * cover.area.zw) / cover.canvas.xy * 2.0 - 1.0;
-    return vec4f(clip.x, -clip.y, 0.0, 1.0);
+    return placed_at(cover.area.xy + corner * cover.area.zw, cover.canvas, cover.place);
 }
 
 @fragment
 fn cover_pixel(@builtin(position) at: vec4f) -> @location(0) vec4f {
     if cover.color.a > 0.5 {
-        return vec4f(cover.color.rgb, 1.0);
+        return vec4f(cover.color.rgb, 1.0) * cover.canvas.z;
     }
-    return vec4f(textureSampleLevel(blurred, cover_sampler, at.xy / cover.canvas.xy, 0.0).rgb, 1.0);
+    let behind = textureSampleLevel(blurred, cover_sampler, at.xy / cover.canvas.xy, 0.0).rgb;
+    return vec4f(behind, 1.0) * cover.canvas.z;
 }
 
 // ── Passes over the whole picture ────────────────────────────────────────

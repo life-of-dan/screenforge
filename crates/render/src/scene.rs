@@ -9,6 +9,7 @@ use crate::layout::{self, FrameLayout, Geometry, Rect};
 use crate::motion::{
     Camera, CameraRules, CameraTransform, Cursor, CursorRules, Pointer, Track, camera_target,
 };
+use crate::moves::{self, Matrix, Moves};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Background {
@@ -54,6 +55,9 @@ pub struct Frame {
     /// The recording time shown; `None` is a black frame.
     pub source: Option<f64>,
     pub camera: CameraTransform,
+    /// Where motion puts the recording, its cursor and its masks.
+    pub place: Matrix,
+    pub opacity: f64,
     pub rings: Vec<Ring>,
     pub sprites: Vec<Sprite>,
     pub covers: Vec<Cover>,
@@ -81,6 +85,7 @@ pub struct Scene {
     segments: Vec<MediaSegment>,
     zooms: Vec<ZoomClip>,
     masks: Vec<MaskClip>,
+    moves: Moves,
     frame: FrameLayout,
     /// The recording's size once scaled to the canvas.
     scaled: (f64, f64),
@@ -209,24 +214,7 @@ pub fn not_supported(project: &Project) -> Vec<String> {
         .is_some_and(|lines| !lines.is_empty());
     need(captions["captionsEnabled"] == true && lines, "captions");
     need(!project.text_clips.is_empty(), "text");
-    need(filled("motionClips"), "motion");
     need(filled("musicClips"), "music");
-    let faded = project.segments().iter().any(|segment| {
-        ["transitionIn", "transitionOut"].iter().any(|key| {
-            segment.extra.get(*key).is_some_and(|transition| {
-                transition["type"]
-                    .as_str()
-                    .is_some_and(|kind| kind != "none")
-                    && transition["duration"].as_f64().unwrap_or(0.0) > 0.0
-            })
-        })
-    });
-    // Newer projects keep these fields, but Motion clips replaced what they did.
-    need(
-        faded && !project.extra.contains_key("motionVersion"),
-        "clip transitions",
-    );
-
     let cursor = group("cursor");
     let tracked = project
         .result
@@ -313,6 +301,7 @@ impl Scene {
             segments: project.segments(),
             zooms,
             masks: project.mask_clips.clone(),
+            moves: Moves::read(project),
             scaled,
             render_scale,
             shift,
@@ -372,6 +361,8 @@ impl Scene {
             return Frame {
                 source: None,
                 camera: CameraTransform::STILL,
+                place: moves::IDENTITY,
+                opacity: 1.0,
                 rings: Vec::new(),
                 sprites: Vec::new(),
                 covers: Vec::new(),
@@ -423,9 +414,26 @@ impl Scene {
         let gate = crate::motion::smoother_step((camera.scale - 1.75) / 0.25);
         let base = ((1.0 - self.render_scale) * 0.9).max(0.0);
         let sharpen = (base + ((camera.scale - 1.0) * 1.2).max(0.0) * gate).min(2.0);
+        let pose = self.moves.at(timeline);
+        let (place, opacity) = if pose.is_rest() {
+            (moves::IDENTITY, 1.0)
+        } else {
+            let media = self.look.geometry.media;
+            let corner = camera.apply((media.x, media.y));
+            let panel = Rect {
+                x: corner.0,
+                y: corner.1,
+                width: media.width * camera.scale,
+                height: media.height * camera.scale,
+            };
+            let size = (f64::from(self.look.width), f64::from(self.look.height));
+            (moves::placement(pose, size, panel), pose.opacity)
+        };
         Frame {
             source: Some(t),
             camera,
+            place,
+            opacity,
             rings,
             sprites,
             covers,

@@ -8,6 +8,7 @@ use screenforge_media::ColorSpace;
 use wgpu::util::DeviceExt;
 
 use crate::motion::Pointer;
+use crate::moves::{self, Matrix};
 use crate::scene::{Background, Frame, Look};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -80,6 +81,7 @@ struct LookUniform {
     media: [f32; 4],
     crop: [f32; 4],
     camera: [f32; 4],
+    back: [[f32; 4]; 3],
     shadow: [f32; 4],
     canvas: [f32; 4],
     gradient: [f32; 4],
@@ -109,6 +111,7 @@ pub struct Painter {
     luma: wgpu::Texture,
     chroma: wgpu::Texture,
     uniform: wgpu::Buffer,
+    placed: wgpu::Buffer,
     marks: wgpu::Buffer,
     picture: wgpu::Texture,
     spare: [wgpu::Texture; 2],
@@ -236,8 +239,12 @@ impl Painter {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let canvas_size =
-            uniform_buffer(device, &[look.width as f32, look.height as f32, 0.0, 0.0]);
+        let placed = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("placed"),
+            size: size_of::<[[f32; 4]; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let compose_group = group(
             device,
             &compose.get_bind_group_layout(0),
@@ -253,7 +260,7 @@ impl Painter {
             device,
             &mark.get_bind_group_layout(0),
             &[
-                canvas_size.as_entire_binding(),
+                placed.as_entire_binding(),
                 wgpu::BindingResource::Sampler(&sampler),
                 wgpu::BindingResource::TextureView(&cursors.create_view(
                     &wgpu::TextureViewDescriptor {
@@ -280,7 +287,13 @@ impl Painter {
             nv12_size: uniform_buffer(device, &[look.width, look.height, stride, 0]),
             picture: canvas("picture"),
             spare: [canvas("spare 1"), canvas("spare 2")],
-            cover: pipeline("cover", "cover_corner", "cover_pixel", None, &[]),
+            cover: pipeline(
+                "cover",
+                "cover_corner",
+                "cover_pixel",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                &[],
+            ),
             blur: pipeline("blur", "full", "blur", None, &[]),
             sharpen: pipeline("sharpen", "full", "sharpen", None, &[]),
             to_luma: compute("to_luma"),
@@ -292,6 +305,7 @@ impl Painter {
             luma,
             chroma,
             uniform,
+            placed,
             compose,
             compose_group,
             mark,
@@ -415,11 +429,27 @@ impl Painter {
         }
         let mut look = self.base;
         let camera = frame.camera;
-        look.camera[..3].copy_from_slice(&[
-            camera.scale as f32,
-            camera.offset.0 as f32,
-            camera.offset.1 as f32,
-        ]);
+        let zoom = [
+            [camera.scale, 0.0, camera.offset.0],
+            [0.0, camera.scale, camera.offset.1],
+            [0.0, 0.0, 1.0],
+        ];
+        // Flat on its edge it cannot be seen, so there is nothing to go back to.
+        let back = moves::inverse(&moves::multiply(&frame.place, &zoom));
+        look.camera[0] = back.map_or(0.0, |_| frame.opacity as f32);
+        look.back = rows(&back.unwrap_or(moves::IDENTITY));
+        let canvas = [
+            self.look.width as f32,
+            self.look.height as f32,
+            frame.opacity as f32,
+            0.0,
+        ];
+        let place = rows(&frame.place);
+        self.gpu.queue.write_buffer(
+            &self.placed,
+            0,
+            bytemuck::cast_slice(&[canvas, place[0], place[1], place[2]]),
+        );
         look.canvas[2] = f32::from(shown);
         self.gpu
             .queue
@@ -494,7 +524,7 @@ impl Painter {
         for cover in &frame.covers {
             let color = cover.color.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]);
             let area = cover.area;
-            let values: [[f32; 4]; 3] = [
+            let values: [[f32; 4]; 6] = [
                 [
                     area.x as f32,
                     area.y as f32,
@@ -502,7 +532,10 @@ impl Painter {
                     area.height as f32,
                 ],
                 color,
-                [self.look.width as f32, self.look.height as f32, 0.0, 0.0],
+                canvas,
+                place[0],
+                place[1],
+                place[2],
             ];
             let group = group(
                 device,
@@ -552,6 +585,11 @@ impl Painter {
         }
         Ok(())
     }
+}
+
+/// A matrix as a shader has it.
+fn rows(matrix: &Matrix) -> [[f32; 4]; 3] {
+    matrix.map(|[a, b, c]| [a as f32, b as f32, c as f32, 0.0])
 }
 
 fn marks(frame: &Frame) -> Vec<Mark> {
