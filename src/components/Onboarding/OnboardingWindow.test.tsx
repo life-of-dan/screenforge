@@ -9,7 +9,6 @@ type Platform = 'darwin' | 'win32' | 'linux';
 const makeApi = ({
   platform = 'win32' as Platform,
   resumeStep = null as 'permissions' | null,
-  account = { status: 'signed-out' } as DirectorAccountState,
   permissions = {
     screen: 'not-determined',
     microphone: 'granted',
@@ -17,38 +16,13 @@ const makeApi = ({
     accessibility: 'not-determined',
   } as StartupPermissionMap,
   ffmpegAvailable = true,
-  productUpdates = undefined as boolean | undefined,
   resumeSaveFails = false,
   saveFails = false,
-  telemetryEnabled = true,
-  settingsFailures = 0,
-  // A real read crosses IPC, so the window renders in between; 0 resolves at once.
-  settingsDelayMs = 0,
 } = {}) => ({
   getOnboardingState: vi.fn().mockResolvedValue({ platform, resumeStep }),
-  getSettings: (() => {
-    const read = vi.fn();
-    for (let i = 0; i < settingsFailures; i += 1) {
-      read.mockRejectedValueOnce(new Error('busy'));
-    }
-    const saved = {
-      profile: { name: '', email: '' },
-      language: 'en',
-      telemetryEnabled,
-      productUpdates,
-    };
-    return settingsDelayMs > 0
-      ? read.mockImplementation(
-          () => new Promise((resolve) => setTimeout(() => resolve(saved), settingsDelayMs)),
-        )
-      : read.mockResolvedValue(saved);
-  })(),
   saveSettings: saveFails
     ? vi.fn().mockRejectedValue(new Error('disk full'))
     : vi.fn().mockResolvedValue({}),
-  getDirectorAccount: vi.fn().mockResolvedValue(account),
-  identifyUser: vi.fn(),
-  trackEvent: vi.fn(),
   getStartupPermissionStatuses: vi.fn().mockResolvedValue(permissions),
   requestOnboardingPermission: vi.fn().mockResolvedValue('not-determined'),
   openSystemSettings: vi.fn(),
@@ -65,7 +39,6 @@ const makeApi = ({
   resizeOnboardingWindow: vi.fn(),
   openExternalUrl: vi.fn(),
   writeDiagnosticLog: vi.fn(),
-  captureException: vi.fn(),
 });
 
 let api: ReturnType<typeof makeApi>;
@@ -97,34 +70,10 @@ describe('OnboardingWindow', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
     await user.click(primary());
 
-    expect(await screen.findByRole('heading', { name: 'Stay in touch' })).toBeInTheDocument();
-    expect(primary()).toBeDisabled();
-    await user.type(screen.getByLabelText('Name'), 'Sam Rivera');
-    await user.type(screen.getByLabelText('Email address'), 'sam@example.com');
-    await user.click(screen.getByLabelText('Email me product updates and tips'));
-    await user.click(primary());
-
-    await waitFor(() =>
-      expect(api.saveSettings).toHaveBeenCalledWith({
-        profile: { name: 'Sam Rivera', email: 'sam@example.com' },
-        productUpdates: true,
-      }),
-    );
-    // After the short saving spinner.
-    await waitFor(() =>
-      expect(api.identifyUser).toHaveBeenCalledWith({
-        name: 'Sam Rivera',
-        email: 'sam@example.com',
-      }),
-    );
-
     // No permissions step outside macOS.
     expect(await screen.findByRole('heading', { name: 'Make it yours' })).toBeInTheDocument();
-    await user.click(screen.getByRole('switch', { name: 'Share usage data' }));
     await user.click(primary());
-    await waitFor(() =>
-      expect(api.saveSettings).toHaveBeenCalledWith({ language: 'en', telemetryEnabled: false }),
-    );
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ language: 'en' }));
 
     expect(
       await screen.findByRole('heading', { name: 'Record your first video' }),
@@ -135,63 +84,10 @@ describe('OnboardingWindow', () => {
     expect(api.finishOnboarding).toHaveBeenCalledWith('record');
   });
 
-  it('keeps the product updates choice saved before the quit and reopen', async () => {
-    const user = userEvent.setup();
-    mount({
-      platform: 'darwin',
-      resumeStep: 'permissions',
-      productUpdates: true,
-      permissions: {
-        screen: 'granted',
-        microphone: 'granted',
-        camera: 'granted',
-        accessibility: 'granted',
-      },
-    });
-    await screen.findByRole('heading', { name: 'Welcome back' });
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-
-    expect(await screen.findByLabelText('Email me product updates and tips')).toBeChecked();
-  });
-
-  it('shows the email error only after leaving the field, and Skip saves nothing', async () => {
-    const user = userEvent.setup();
-    mount();
-    await user.click(await screen.findByTestId('onboarding-primary'));
-    await screen.findByRole('heading', { name: 'Stay in touch' });
-
-    await user.type(screen.getByLabelText('Email address'), 'sam@example');
-    expect(screen.queryByText('Enter a valid email address.')).not.toBeInTheDocument();
-    await user.tab();
-    expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Skip for now' }));
-    expect(await screen.findByRole('heading', { name: 'Make it yours' })).toBeInTheDocument();
-    expect(api.saveSettings).not.toHaveBeenCalled();
-  });
-
-  it('fills in the email from a Screenforge Director sign-in', async () => {
-    const user = userEvent.setup();
-    mount({
-      account: {
-        status: 'signed-in',
-        user: { id: 'u1', email: 'sam@acme.test' },
-        workspace: { id: 'w1', name: 'Acme' },
-        remembered: true,
-      },
-    });
-    await user.click(await screen.findByTestId('onboarding-primary'));
-
-    expect(await screen.findByLabelText('Email address')).toHaveValue('sam@acme.test');
-    expect(screen.getByText('From Screenforge Director')).toBeInTheDocument();
-    expect(primary()).toBeEnabled();
-  });
-
   it('asks for screen recording on macOS, then quits and reopens at the same step', async () => {
     const user = userEvent.setup();
     mount({ platform: 'darwin' });
     await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
 
     expect(
       await screen.findByRole('heading', { name: 'Allow screen recording' }),
@@ -218,7 +114,6 @@ describe('OnboardingWindow', () => {
     const user = userEvent.setup();
     mount({ platform: 'darwin', resumeSaveFails: true });
     await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
     await user.click((await screen.findAllByRole('button', { name: 'Allow' }))[0]);
     await waitFor(() => expect(primary()).toHaveTextContent('Quit and reopen'));
 
@@ -232,39 +127,10 @@ describe('OnboardingWindow', () => {
     expect(api.setOnboardingResumeStep).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps a saved opt-out when the first settings read fails', async () => {
-    const user = userEvent.setup();
-    mount({ telemetryEnabled: false, settingsFailures: 1 });
-    await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
-    await screen.findByRole('heading', { name: 'Make it yours' });
-
-    expect(screen.getByRole('switch', { name: 'Share usage data' })).toHaveAttribute(
-      'aria-checked',
-      'false',
-    );
-    await user.click(primary());
-    await waitFor(() =>
-      expect(api.saveSettings).toHaveBeenCalledWith({ language: 'en', telemetryEnabled: false }),
-    );
-  });
-
-  it('does not save over choices it could not read', async () => {
-    const user = userEvent.setup();
-    mount({ settingsFailures: 2 });
-    await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
-    await screen.findByRole('heading', { name: 'Make it yours' });
-
-    await user.click(primary());
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ language: 'en' }));
-  });
-
   it('stays on Preferences when they could not be saved', async () => {
     const user = userEvent.setup();
     mount({ saveFails: true });
     await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
     await screen.findByRole('heading', { name: 'Make it yours' });
 
     await user.click(primary());
@@ -279,7 +145,6 @@ describe('OnboardingWindow', () => {
     mount({
       platform: 'darwin',
       resumeStep: 'permissions',
-      settingsDelayMs: 20,
       permissions: {
         screen: 'granted',
         microphone: 'granted',
@@ -289,9 +154,9 @@ describe('OnboardingWindow', () => {
     });
 
     expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument();
-    // The step indicator starts on the third dot, not the first.
+    // The step indicator starts on the second dot, not the first.
     expect(document.querySelector<HTMLElement>('.ob-dot-ind')?.style.transform).toBe(
-      'translateX(32px)',
+      'translateX(16px)',
     );
     await waitFor(() => expect(primary()).toBeEnabled());
     expect(screen.getAllByText('Granted')).toHaveLength(2);
@@ -308,7 +173,6 @@ describe('OnboardingWindow', () => {
     const user = userEvent.setup();
     mount({ ffmpegAvailable: false });
     await user.click(await screen.findByTestId('onboarding-primary'));
-    await user.click(await screen.findByRole('button', { name: 'Skip for now' }));
     await screen.findByRole('heading', { name: 'Make it yours' });
     await user.click(primary());
 

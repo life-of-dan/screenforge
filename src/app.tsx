@@ -16,7 +16,6 @@ import { WhatsNewOnLaunch } from './components/WhatsNew/WhatsNewOnLaunch';
 import { playShutterSound } from './lib/screenshot/shutter-sound';
 import { createPngUrl } from './lib/screenshot/png';
 import { ScreenshotEditor } from './components/ScreenshotEditor';
-import { trackEvent } from './lib/analytics';
 import { getAppendPlacement } from './lib/recording/appendPlacement';
 import i18n from './i18n';
 
@@ -81,12 +80,7 @@ const AppShell = ({ videoRef, previewCanvasRef }: AppShellProps) => {
   const [ffmpegChecked, setFfmpegChecked] = useState(false);
 
   useEffect(() => {
-    trackEvent('app_opened');
     window.screenforge.getSettings().then((settings) => {
-      const { name, email } = settings.profile;
-      if (name || email) {
-        window.screenforge.identifyUser({ name: name || undefined, email: email || undefined });
-      }
       if (settings.language && settings.language !== i18n.language) {
         void i18n.changeLanguage(settings.language);
       }
@@ -99,7 +93,6 @@ const AppShell = ({ videoRef, previewCanvasRef }: AppShellProps) => {
       .then(({ available }) => {
         if (!available) {
           setFfmpegMissing(true);
-          trackEvent('ffmpeg_missing_shown');
         }
       })
       // Lets What's new open only once FFmpeg setup can no longer pop over it.
@@ -263,10 +256,6 @@ const AppShell = ({ videoRef, previewCanvasRef }: AppShellProps) => {
             nextCameraClips,
             nextCameraMediaSegments,
           );
-          trackEvent('recording_appended', {
-            duration_seconds: Math.round(result.duration),
-            total_duration_seconds: Math.round(existingDuration + result.duration),
-          });
           window.screenforge.writeDiagnosticLog('app.recording-load.appended');
         } else {
           setIsProcessing(false);
@@ -320,7 +309,6 @@ const AppShell = ({ videoRef, previewCanvasRef }: AppShellProps) => {
       incrementRecordingCount();
       setActiveWidget('frame');
       beginNewRecording();
-      trackEvent('video_imported', { source: 'tray' });
     });
   }, [loadRecordingSession, incrementRecordingCount, setActiveWidget, beginNewRecording]);
 
@@ -330,7 +318,6 @@ const AppShell = ({ videoRef, previewCanvasRef }: AppShellProps) => {
       // toolbar, because the toolbar window is gone by the time a capture lands.
       playShutterSound();
       openScreenshotEditor({ ...capture, imageUrl: createPngUrl(png) });
-      trackEvent('screenshot_editor_opened', { kind: capture.kind });
     });
   }, [openScreenshotEditor]);
 

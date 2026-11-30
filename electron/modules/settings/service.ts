@@ -3,28 +3,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 import type { OnboardingRecord } from '../../../src/lib/onboarding/decision';
-import { setTelemetryEnabled } from '../../lib/telemetry';
-import { refreshFeatureFlags } from '../features/service';
 
 export interface AppSettings {
-  profile: { name: string; email: string };
   language: string;
-  /** "Share usage data": usage events, error reports and the profile go to PostHog. */
-  telemetryEnabled: boolean;
   /** Version whose release notes were last offered in "What's new"; absent before the first check. */
   lastSeenVersion?: string;
   /** First-run onboarding: done, or the step to reopen at; absent before it first ran. */
   onboarding?: OnboardingRecord;
-  /** "Email me product updates and tips", ticked in onboarding; absent until answered. */
-  productUpdates?: boolean;
   /** "Get early updates": this install reads the beta update feed; absent until set. */
   earlyUpdates?: boolean;
 }
 
 const DEFAULTS: AppSettings = {
-  profile: { name: '', email: '' },
   language: 'en',
-  telemetryEnabled: true,
 };
 
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
@@ -56,7 +47,6 @@ function withOptionalFields(
   values: {
     lastSeenVersion?: unknown;
     onboarding?: unknown;
-    productUpdates?: unknown;
     earlyUpdates?: unknown;
   },
 ): AppSettings {
@@ -68,9 +58,6 @@ function withOptionalFields(
   if (onboarding) {
     next.onboarding = onboarding;
   }
-  if (isBoolean(values.productUpdates)) {
-    next.productUpdates = values.productUpdates;
-  }
   if (isBoolean(values.earlyUpdates)) {
     next.earlyUpdates = values.earlyUpdates;
   }
@@ -80,11 +67,7 @@ function withOptionalFields(
 function withDefaults(parsed: Partial<AppSettings>): AppSettings {
   return withOptionalFields(
     {
-      profile: { ...DEFAULTS.profile, ...parsed.profile },
       language: parsed.language ?? DEFAULTS.language,
-      telemetryEnabled: isBoolean(parsed.telemetryEnabled)
-        ? parsed.telemetryEnabled
-        : DEFAULTS.telemetryEnabled,
     },
     parsed,
   );
@@ -99,7 +82,7 @@ export async function getSettings(): Promise<AppSettings> {
   }
 }
 
-/** For startup, before telemetry sends its first event. */
+/** For startup, before the app is ready. */
 export function getSettingsSync(): AppSettings {
   try {
     return withDefaults(JSON.parse(readFileSync(settingsPath(), 'utf8')) as Partial<AppSettings>);
@@ -109,7 +92,7 @@ export function getSettingsSync(): AppSettings {
 }
 
 // Saves read the whole file and write it back, so they run one at a time: each reads what
-// the previous one wrote (e.g. closing onboarding mid-save can't undo a usage-data opt-out).
+// the previous one wrote.
 let saveQueue: Promise<unknown> = Promise.resolve();
 
 export function saveSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
@@ -123,27 +106,16 @@ async function writeSettings(patch: Partial<AppSettings>): Promise<AppSettings> 
   const current = await getSettings();
   const next: AppSettings = withOptionalFields(
     {
-      profile: { ...current.profile, ...patch.profile },
       language: patch.language ?? current.language,
-      telemetryEnabled: isBoolean(patch.telemetryEnabled)
-        ? patch.telemetryEnabled
-        : current.telemetryEnabled,
     },
     {
       lastSeenVersion: isNonEmptyString(patch.lastSeenVersion)
         ? patch.lastSeenVersion
         : current.lastSeenVersion,
       onboarding: toOnboardingRecord(patch.onboarding) ?? current.onboarding,
-      productUpdates: isBoolean(patch.productUpdates)
-        ? patch.productUpdates
-        : current.productUpdates,
       earlyUpdates: isBoolean(patch.earlyUpdates) ? patch.earlyUpdates : current.earlyUpdates,
     },
   );
   await fs.writeFile(settingsPath(), JSON.stringify(next), 'utf8');
-  if (isBoolean(patch.telemetryEnabled)) {
-    setTelemetryEnabled(next.telemetryEnabled);
-    refreshFeatureFlags();
-  }
   return next;
 }

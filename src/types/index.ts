@@ -18,26 +18,6 @@ export type OnboardingState = {
   resumeStep: 'permissions' | null;
 };
 
-/** An error as it crosses IPC from a renderer: Error instances don't survive structured clone intact. */
-export type SerializedError = {
-  name?: string;
-  message: string;
-  stack?: string;
-  /** The renderer's PostHog chunk ids, which map its stack frames to uploaded source maps. */
-  chunkIds?: Record<string, string>;
-};
-
-/** In-app feedback, sent to PostHog as a `feedback_submitted` event. */
-export type FeedbackSubmission = {
-  message: string;
-  name?: string;
-  email?: string;
-  source: string;
-  reportType: string;
-  rating?: number;
-  context?: Record<string, unknown>;
-  logs?: string;
-};
 export type RequestableMediaPermission = 'microphone' | 'camera';
 export type StartupPermissionStatus =
   | 'granted'
@@ -733,7 +713,7 @@ export interface TextClip {
   animationOutDuration: number;
 }
 
-/** This release's feature flags (PostHog), as the renderer sees them. */
+/** The feature flags, as the renderer sees them. */
 export interface FeatureFlags {
   /** Screenforge Director sign-in, share links and their UI. */
   directorSharing: boolean;
@@ -956,7 +936,7 @@ export interface ScreenforgeAPI {
   importVideoForInsert: () => Promise<RecordingResult | null>;
   onImportTriggeredFromTray: (cb: (result: RecordingResult) => void) => () => void;
   deleteProject: (id: string) => Promise<void>;
-  /** This release's feature flags; off until PostHog says on. */
+  /** The feature flags (SCREENFORGE_FEATURE_* variables). */
   getFeatureFlags: () => Promise<FeatureFlags>;
   onFeatureFlagsChanged: (cb: (flags: FeatureFlags) => void) => () => void;
   /** First-run window only: the platform, and the step to reopen at after a relaunch. */
@@ -998,25 +978,12 @@ export interface ScreenforgeAPI {
     currentVersion: string;
   }>;
   getSettings: () => Promise<{
-    profile: { name: string; email: string };
     language: string;
-    telemetryEnabled: boolean;
-    /** Absent until answered in onboarding. */
-    productUpdates?: boolean;
     /** "Get early updates"; absent until set. */
     earlyUpdates?: boolean;
   }>;
-  saveSettings: (patch: {
-    profile?: { name: string; email: string };
-    language?: string;
-    telemetryEnabled?: boolean;
-    /** "Email me product updates and tips" from onboarding. */
-    productUpdates?: boolean;
-    earlyUpdates?: boolean;
-  }) => Promise<{
-    profile: { name: string; email: string };
+  saveSettings: (patch: { language?: string; earlyUpdates?: boolean }) => Promise<{
     language: string;
-    telemetryEnabled: boolean;
   }>;
   startExport: (request: ExportRequest) => Promise<ExportResult>;
   cancelExport: (jobId: string) => Promise<void>;
@@ -1105,11 +1072,6 @@ export interface ScreenforgeAPI {
   showToolbar: () => void;
   openExternalUrl: (url: string) => void;
   systemWarning: (message: string) => void;
-  trackEvent: (event: string, properties?: Record<string, unknown>) => void;
-  getAnonymousId: () => Promise<string | null>;
-  identifyUser: (profile: { name?: string; email?: string }) => void;
-  captureException: (error: SerializedError, properties?: Record<string, unknown>) => void;
-  submitFeedback: (feedback: FeedbackSubmission) => void;
   /** Writes PNG bytes to Pictures/Screenforge; resolves with the file path. */
   saveScreenshot: (png: Uint8Array) => Promise<string>;
   /** 'cancelled': the share dialog was closed without a pick (Wayland). */

@@ -20,7 +20,6 @@ import {
   IconCrop,
   IconCamera,
 } from 'src/lib/icons';
-import { trackEvent } from 'src/lib/analytics';
 import {
   WAYLAND_PICKED_SCREEN_ID,
   WAYLAND_PICKED_WINDOW_ID,
@@ -1123,12 +1122,6 @@ export const FloatingToolbar = () => {
       sourceId,
       startupLatencyMs,
     });
-    trackEvent('recording_started', {
-      source_type: tab,
-      has_mic: micEnabled,
-      has_camera: cameraEnabled,
-      startup_latency_ms: startupLatencyMs,
-    });
 
     startTimeRef.current = Date.now();
     setElapsed(0);
@@ -1187,13 +1180,11 @@ export const FloatingToolbar = () => {
       if (outcome === 'cancelled') {
         return;
       }
-      trackEvent('screenshot_taken', { kind: request.kind });
     } catch (err) {
       window.screenforge.writeDiagnosticLog('toolbar.screenshot.failed', {
         kind: request.kind,
         message: getErrorMessage(err),
       });
-      trackEvent('screenshot_failed', { source: request.kind });
       window.screenforge.systemWarning(t('captureFailed', { ns: 'screenshot' }));
     }
   }
@@ -1384,7 +1375,6 @@ export const FloatingToolbar = () => {
       pauseMediaRecorder(cameraRecorderRef.current, 'camera');
       pauseMediaRecorder(screenRecorderRef.current, 'screen');
       setRecordState('paused');
-      trackEvent('recording_paused', { elapsed_seconds: elapsed });
     } else {
       window.screenforge.resumeRecording();
       resumeMediaRecorder(mediaRecorderRef.current, 'audio');
@@ -1392,7 +1382,6 @@ export const FloatingToolbar = () => {
       resumeMediaRecorder(screenRecorderRef.current, 'screen');
       startTimeRef.current = Date.now() - elapsed * 1000;
       setRecordState('recording');
-      trackEvent('recording_resumed', { elapsed_seconds: elapsed });
     }
   }
 
@@ -1441,7 +1430,6 @@ export const FloatingToolbar = () => {
     }
 
     logToolbarDiagnostic('toolbar.recording.discarded', { elapsed });
-    trackEvent('recording_discarded', { elapsed_seconds: elapsed });
   }
 
   async function handleStop() {
@@ -1548,12 +1536,6 @@ export const FloatingToolbar = () => {
         hasEmbeddedAudio,
         cameraPath,
       });
-      trackEvent('recording_completed', {
-        duration_seconds: Math.round(duration),
-        has_mic: Boolean(audioPath),
-        has_camera: Boolean(cameraPath),
-        is_append: isAppendMode,
-      });
       window.screenforge.recordingFinished({
         filePath: finalPath,
         mouseData: mouseData as CursorEvent[],
@@ -1571,13 +1553,6 @@ export const FloatingToolbar = () => {
       console.error('[recording] stop pipeline failed:', err);
       const message = getErrorMessage(err);
       logToolbarDiagnostic('toolbar.recording.stop-failed', { message });
-      trackEvent('recording_failed', {
-        error: message,
-        elapsed_seconds: elapsed,
-        has_mic: micEnabled,
-        has_camera: cameraEnabled,
-        is_append: isAppendMode,
-      });
       window.screenforge.recordingFailed(message);
     } finally {
       setIsSavingRecording(false);

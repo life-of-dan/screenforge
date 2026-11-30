@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { trackEvent } from 'src/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import { ToggleGroup, ToggleGroupItem } from '../../../lib/ui';
 import { useStore } from '../../../store';
@@ -48,9 +47,6 @@ export const KeyboardWidget = () => {
     [commitEdit],
   );
 
-  const trackKeyboard = (property: string, value: unknown) =>
-    trackEvent('widget_config_changed', { widget: 'keyboard', property, value });
-
   const emptyState = (message: string) => (
     <>
       <div className={WIDGET_PANEL_HEADER_CLASS}>
@@ -81,8 +77,6 @@ export const KeyboardWidget = () => {
             updateKeyboard(checked ? 'Show keyboard captions' : 'Hide keyboard captions', {
               enabled: checked,
             });
-            trackEvent('keyboard_toggled', { enabled: checked });
-            trackKeyboard('enabled', checked);
           }}
         >
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">
@@ -102,7 +96,6 @@ export const KeyboardWidget = () => {
                       size: value as typeof keyboard.size,
                     });
                     triggerKeyboardPreview();
-                    trackKeyboard('size', value);
                   }}
                   className="w-full"
                 >
@@ -133,7 +126,6 @@ export const KeyboardWidget = () => {
                       background: value as typeof keyboard.background,
                     });
                     triggerKeyboardPreview();
-                    trackKeyboard('background', value);
                   }}
                   className="w-full"
                 >

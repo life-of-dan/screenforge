@@ -10,7 +10,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
-import { trackEvent } from 'src/lib/analytics';
 import { ZoomPositionPicker } from './_components/ZoomWidgetPositionPicker';
 import {
   ADD_ZOOM_FALLBACK_SCALE,
@@ -118,7 +117,6 @@ export const ZoomWidget = () => {
     commitEdit(preset === 'cinematic' ? 'Add cinematic zoom clip' : 'Add zoom clip', (state) => ({
       zoomClips: [...state.zoomClips, clip].sort((a, b) => a.start - b.start),
     }));
-    trackEvent('zoom_clip_added', { source: 'widget', scale: clip.scale, preset });
     setManualExpandedId(clip.id);
   };
 
@@ -128,9 +126,6 @@ export const ZoomWidget = () => {
         .map((c) => (c.id === clipId ? { ...c, ...patch } : c))
         .sort((a, b) => a.start - b.start),
     }));
-
-  const trackZoom = (property: string, value: unknown) =>
-    trackEvent('widget_config_changed', { widget: 'zoom', property, value });
 
   const toggleAdvanced = (clipId: string) => {
     setAdvancedExpandedIds((current) => ({
@@ -305,12 +300,6 @@ export const ZoomWidget = () => {
                       zoomClips: state.zoomClips.filter((c) => c.id !== clip.id),
                       selectedClip: null,
                     }));
-                    trackEvent('zoom_clip_deleted', {
-                      source: 'widget',
-                      preset: clip.preset,
-                      scale: clip.scale,
-                      duration_seconds: Math.round((clip.end - clip.start) * 100) / 100,
-                    });
                     if (expandedId === clip.id || manualExpandedId === clip.id) {
                       setManualExpandedId(null);
                     }
@@ -345,7 +334,6 @@ export const ZoomWidget = () => {
                                 updateClip('Change zoom mode', clip.id, {
                                   mode: v as 'auto' | 'manual',
                                 });
-                                trackZoom('mode', v);
                               }
                             }}
                             className="w-full"
@@ -394,7 +382,6 @@ export const ZoomWidget = () => {
                                 updateClip('Change tilt direction', clip.id, {
                                   cinematicTiltDirection: v as CinematicTiltDirection,
                                 });
-                                trackZoom('cinematic_tilt_direction', v);
                               }
                             }}
                             className="w-full"
@@ -424,9 +411,8 @@ export const ZoomWidget = () => {
                           onValueChange={([v]) =>
                             updateClip('Adjust zoom level', clip.id, { scale: v })
                           }
-                          onValueCommit={([v]) => {
+                          onValueCommit={() => {
                             endHistoryGroup(`zoom-scale-${clip.id}`);
-                            trackZoom('scale', v);
                           }}
                         />
                       </div>
@@ -451,9 +437,8 @@ export const ZoomWidget = () => {
                                 cinematicDepth: v,
                               })
                             }
-                            onValueCommit={([v]) => {
+                            onValueCommit={() => {
                               endHistoryGroup(`zoom-cinematic-depth-${clip.id}`);
-                              trackZoom('cinematic_depth', v);
                             }}
                           />
                           <Slider
@@ -474,9 +459,8 @@ export const ZoomWidget = () => {
                                 cinematicTilt: v,
                               })
                             }
-                            onValueCommit={([v]) => {
+                            onValueCommit={() => {
                               endHistoryGroup(`zoom-cinematic-tilt-${clip.id}`);
-                              trackZoom('cinematic_tilt', v);
                             }}
                           />
                           <Slider
@@ -497,9 +481,8 @@ export const ZoomWidget = () => {
                                 cinematicFocus: v,
                               })
                             }
-                            onValueCommit={([v]) => {
+                            onValueCommit={() => {
                               endHistoryGroup(`zoom-cinematic-focus-${clip.id}`);
-                              trackZoom('cinematic_focus', v);
                             }}
                           />
                           <Slider
@@ -520,9 +503,8 @@ export const ZoomWidget = () => {
                                 cinematicBackgroundFade: v,
                               })
                             }
-                            onValueCommit={([v]) => {
+                            onValueCommit={() => {
                               endHistoryGroup(`zoom-cinematic-fade-${clip.id}`);
-                              trackZoom('cinematic_background_fade', v);
                             }}
                           />
                         </div>

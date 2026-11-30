@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { captureException, trackEvent } from '../lib/analytics';
 import { readableErrorMessage } from '../lib/ipcError';
 import type {
   CaptureWindowParams,
@@ -120,7 +119,7 @@ export function useVideoExport() {
           },
         }));
       } catch {
-        // Telemetry is non-blocking.
+        // Stats are only shown, so a failed read is fine.
       } finally {
         if (active) {
           timer = setTimeout(() => void poll(), 750);
@@ -188,16 +187,7 @@ export function useVideoExport() {
     try {
       const prepared = await prepareExportCapture(settings, assertNotCancelled);
       assertNotCancelled();
-      const { effectiveFps, duration, warnings } = prepared;
-
-      trackEvent('export_started', {
-        format: settings.format,
-        resolution: settings.resolution,
-        fps: effectiveFps,
-        quality: settings.quality,
-        has_audio: settings.includeAudio,
-        duration_s: Math.round(duration),
-      });
+      const { effectiveFps, warnings } = prepared;
 
       setState({
         status: 'rendering',
@@ -261,12 +251,6 @@ export function useVideoExport() {
           ...(captureResult.chunkKeys ? { chunkKeys: captureResult.chunkKeys } : {}),
         });
         assertNotCancelled();
-        if (captureResult.chunkStats) {
-          trackEvent('export_chunks', {
-            total: captureResult.chunkStats.total,
-            rendered: captureResult.chunkStats.rendered,
-          });
-        }
         return exportResult;
       };
 
@@ -285,10 +269,6 @@ export function useVideoExport() {
           throw chunkedError;
         }
         // The chunked path failed: export the plain way instead.
-        captureException(chunkedError, {
-          error_type: 'export_chunked_failed',
-          message: chunkedMessage,
-        });
         if (workspaceId) {
           await window.screenforge.cleanupExportWorkspace(workspaceId).catch(() => undefined);
           workspaceId = null;
@@ -306,14 +286,6 @@ export function useVideoExport() {
         error: null,
         outputPath: result.outputPath,
       }));
-      trackEvent('export_completed', {
-        format: settings.format,
-        resolution: settings.resolution,
-        fps: effectiveFps,
-        quality: settings.quality,
-        has_audio: settings.includeAudio,
-        duration_s: Math.round(duration),
-      });
       return result.outputPath;
     } catch (error) {
       // Without Electron's "Error invoking remote method ..." wrapper, so the
@@ -343,27 +315,6 @@ export function useVideoExport() {
       // If superseded by a newer export, exit silently so we don't clobber its state.
       if (!isActiveJob) {
         throw new Error('Export cancelled');
-      }
-
-      if (isCancelled) {
-        trackEvent('export_cancelled', {
-          format: settings.format,
-          resolution: settings.resolution,
-        });
-      } else {
-        captureException(error, {
-          error_type: 'export_failed',
-          format: settings.format,
-          resolution: settings.resolution,
-          quality: settings.quality,
-          has_audio: settings.includeAudio,
-          message,
-        });
-        trackEvent('export_failed', {
-          format: settings.format,
-          resolution: settings.resolution,
-          error: message,
-        });
       }
 
       setState((prev) => ({

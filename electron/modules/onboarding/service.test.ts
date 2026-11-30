@@ -11,7 +11,6 @@ const electronMock = vi.hoisted(() => ({
 const installState = vi.hoisted(() => ({ existing: false }));
 
 vi.mock('electron', () => ({ app: electronMock.app }));
-vi.mock('../../lib/telemetry', () => ({ setTelemetryEnabled: vi.fn() }));
 vi.mock('../features/service', () => ({ refreshFeatureFlags: vi.fn() }));
 vi.mock('../whats-new/service', () => ({
   wasExistingInstallAtLaunch: () => installState.existing,

@@ -17,7 +17,6 @@ import {
   SCREEN_RECORDING_PERMISSION_RESTART_REQUIRED_MESSAGE,
 } from '../../../src/lib/recordingStartPermissions';
 import log, { getLogFilePath, writeRendererDiagnostic } from '../../lib/logger';
-import { trackEvent } from '../../lib/telemetry';
 import { activateX11Window } from '../../lib/x11-activate-window';
 import { isPng } from '../../lib/png';
 import {
@@ -319,10 +318,6 @@ export async function openSystemSettings(permission: StartupPermission): Promise
   await shell.openExternal(url);
 }
 
-export function trackAnalyticsEvent(event: string, properties?: Record<string, unknown>): void {
-  trackEvent(event, properties);
-}
-
 const EXTERNAL_URL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
 
 /** Opens web and mail links only: links can come from Director, never a file or app handler. */
@@ -455,10 +450,3 @@ export async function saveMusic(
 
   return { filePath: destPath, duration };
 }
-
-export {
-  captureException,
-  getAnonymousId,
-  identifyUser,
-  submitFeedback,
-} from '../../lib/telemetry';

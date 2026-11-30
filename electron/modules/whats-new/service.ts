@@ -28,8 +28,7 @@ let snapshotTaken = false;
 let inFlight: Promise<WhatsNewLaunchState> | null = null;
 
 /**
- * Must run before anything this launch writes to userData (telemetry creates
- * analytics-id.txt at startup), or a fresh install looks like an update.
+ * Must run before anything this launch writes to userData, or a fresh install looks like an update.
  */
 export function recordInstallStateAtLaunch(): void {
   if (snapshotTaken) {

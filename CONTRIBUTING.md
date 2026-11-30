@@ -13,7 +13,7 @@ git clone https://github.com/screenforgeai/screenforge.git
 cd screenforge
 bun install
 bun run download:ffmpeg:linux    # Linux only — Windows: bun run download:ffmpeg:windows
-cp .env.example .env   # optional — only needed for signing/telemetry locally; never commit it
+cp .env.example .env   # optional — only needed for signing locally; never commit it
 bun run start
 ```
 
@@ -34,7 +34,7 @@ PR, plus a secret scan that fails if a commit contains a credential.
 
 Release, signing and upload workflows only run in the upstream
 `screenforgeai` repository — they're skipped in forks, and your fork's
-builds ship with telemetry and auto-update turned off.
+builds ship with auto-update turned off. The app has no telemetry.
 
 ## Changesets
 

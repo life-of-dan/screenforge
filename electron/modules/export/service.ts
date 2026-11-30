@@ -27,7 +27,6 @@ import { startExportJob, startGifExportJob } from '../ffmpeg/jobs/export';
 import type { FFmpegJob } from '../ffmpeg/runner';
 import { getFFmpegPath } from '../ffmpeg/index';
 import log from '../../lib/logger';
-import { trackMemorySnapshot } from '../../lib/telemetry';
 import { createExportVideoMuxer, type ExportVideoMuxer } from './videoMuxer';
 import {
   ChunkCache,
@@ -710,7 +709,6 @@ export async function startExport(
       activeExport = null;
     }
     emitExportActivityChanged();
-    trackMemorySnapshot('after_export');
   }
 }
 

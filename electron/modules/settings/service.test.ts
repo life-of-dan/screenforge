@@ -9,14 +9,7 @@ const electronMock = vi.hoisted(() => ({
   app: { getPath: vi.fn<[string], string>() },
 }));
 
-const telemetryMock = vi.hoisted(() => ({
-  setTelemetryEnabled: vi.fn(),
-}));
-
 vi.mock('electron', () => ({ app: electronMock.app }));
-vi.mock('../../lib/telemetry', () => telemetryMock);
-const features = vi.hoisted(() => ({ refreshFeatureFlags: vi.fn() }));
-vi.mock('../features/service', () => features);
 
 import { getSettings, getSettingsSync, saveSettings } from './service';
 
@@ -34,15 +27,14 @@ describe('settings service', () => {
   });
 
   it('applies saves started together one after another, so none is lost', async () => {
-    // e.g. Preferences turns usage sharing off while closing the window records completion.
     await Promise.all([
-      saveSettings({ telemetryEnabled: false }),
+      saveSettings({ earlyUpdates: true }),
       saveSettings({ onboarding: { completed: true } }),
       saveSettings({ language: 'de' }),
     ]);
 
     const settings = await getSettings();
-    expect(settings.telemetryEnabled).toBe(false);
+    expect(settings.earlyUpdates).toBe(true);
     expect(settings.onboarding).toEqual({ completed: true });
     expect(settings.language).toBe('de');
   });
@@ -59,57 +51,20 @@ describe('settings service', () => {
     expect((await getSettings()).language).toBe('ja');
   });
 
-  it('shares usage data by default', async () => {
-    expect((await getSettings()).telemetryEnabled).toBe(true);
-    expect(getSettingsSync().telemetryEnabled).toBe(true);
-  });
-
-  it('keeps sharing on for a settings file saved before the toggle existed', async () => {
+  it('drops the profile and usage sharing choice of versions that had telemetry', async () => {
     fs.writeFileSync(
       path.join(userData, 'settings.json'),
-      JSON.stringify({ profile: { name: 'Ada', email: '' }, language: 'fr' }),
+      JSON.stringify({
+        profile: { name: 'Ada', email: 'ada@example.com' },
+        language: 'fr',
+        telemetryEnabled: true,
+        productUpdates: true,
+      }),
     );
 
-    const settings = await getSettings();
-
-    expect(settings).toEqual({
-      profile: { name: 'Ada', email: '' },
-      language: 'fr',
-      telemetryEnabled: true,
-    });
-    expect(getSettingsSync()).toEqual(settings);
-  });
-
-  it('ignores a telemetryEnabled that is not a boolean', async () => {
-    await saveSettings({ telemetryEnabled: false });
-    vi.clearAllMocks();
-
-    await saveSettings({ telemetryEnabled: 'true' as unknown as boolean });
-
-    expect((await getSettings()).telemetryEnabled).toBe(false);
-    expect(telemetryMock.setTelemetryEnabled).not.toHaveBeenCalled();
-  });
-
-  it('treats a non-boolean telemetryEnabled in the file as on', async () => {
-    fs.writeFileSync(
-      path.join(userData, 'settings.json'),
-      JSON.stringify({ telemetryEnabled: 'no' }),
-    );
-
-    expect((await getSettings()).telemetryEnabled).toBe(true);
-    expect(getSettingsSync().telemetryEnabled).toBe(true);
-  });
-
-  it('remembers sharing turned off and applies it right away', async () => {
+    expect(await getSettings()).toEqual({ language: 'fr' });
     await saveSettings({ language: 'de' });
-    await saveSettings({ telemetryEnabled: false });
-
-    expect(await getSettings()).toMatchObject({ language: 'de', telemetryEnabled: false });
-    expect(getSettingsSync().telemetryEnabled).toBe(false);
-    expect(telemetryMock.setTelemetryEnabled).toHaveBeenCalledTimes(1);
-    expect(telemetryMock.setTelemetryEnabled).toHaveBeenCalledWith(false);
-    // Flags come from PostHog only while usage data is shared: ask again.
-    expect(features.refreshFeatureFlags).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).not.toContain('Ada');
   });
 
   it('keeps lastSeenVersion across unrelated saves and ignores empty values', async () => {
@@ -130,17 +85,17 @@ describe('settings service', () => {
     expect(settings).not.toHaveProperty('productUpdates');
   });
 
-  it('keeps the onboarding record and product updates choice across unrelated saves', async () => {
+  it('keeps the onboarding record and early updates choice across unrelated saves', async () => {
     await saveSettings({ onboarding: { completed: false, resumeStep: 'permissions' } });
-    await saveSettings({ productUpdates: true });
+    await saveSettings({ earlyUpdates: true });
     await saveSettings({ language: 'de' });
 
     expect(await getSettings()).toMatchObject({
       language: 'de',
       onboarding: { completed: false, resumeStep: 'permissions' },
-      productUpdates: true,
+      earlyUpdates: true,
     });
-    expect(getSettingsSync()).toMatchObject({ productUpdates: true });
+    expect(getSettingsSync()).toMatchObject({ earlyUpdates: true });
   });
 
   it('drops a resume step once onboarding is completed', async () => {

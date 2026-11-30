@@ -45,7 +45,6 @@ vi.mock('uiohook-napi', () => ({
 vi.mock('../ffmpeg/index', () => ({ getFFmpegPath: vi.fn().mockResolvedValue('/bin/ffmpeg') }));
 vi.mock('../ffmpeg/runner', () => ({ runFFmpeg: vi.fn() }));
 vi.mock('../../lib/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock('../../lib/telemetry', () => ({ trackMemorySnapshot: vi.fn() }));
 vi.mock('../../lib/macos-native-capture', () => ({
   shouldUseMacNativeCapture: vi.fn(() => true),
   shouldUseNativeCapture: vi.fn(() => true),

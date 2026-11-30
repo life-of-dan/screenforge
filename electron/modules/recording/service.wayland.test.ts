@@ -93,10 +93,6 @@ vi.mock('./wayland-capture', () => ({
   endWaylandShare: shareMock.end,
 }));
 
-vi.mock('../../lib/telemetry', () => ({
-  trackMemorySnapshot: vi.fn(),
-}));
-
 vi.mock('../../lib/macos-native-capture', () => ({
   shouldUseMacNativeCapture: vi.fn(() => false),
   shouldUseNativeCapture: vi.fn(() => false),

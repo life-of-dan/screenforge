@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useRef, useState } from 'react';
 import type { ReactNode, SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { trackEvent } from 'src/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Input,
@@ -345,9 +344,6 @@ const CursorWidgetBody = () => {
     [commitEdit],
   );
 
-  const trackCursor = (property: string, value: unknown) =>
-    trackEvent('widget_config_changed', { widget: 'cursor', property, value });
-
   const selectedStyle = normalizeCursorStyle(cursorStyle);
   const current: CursorPreviewSettings = {
     style: selectedStyle,
@@ -412,7 +408,6 @@ const CursorWidgetBody = () => {
         enabled={cursorEnabled}
         onToggle={(checked) => {
           updateCursor('Toggle cursor', { cursorEnabled: checked });
-          trackCursor('enabled', checked);
         }}
       >
         <div className="flex min-h-0 flex-1 flex-col divide-y divide-[#161515] overflow-y-auto px-4 pb-6">
@@ -424,7 +419,6 @@ const CursorWidgetBody = () => {
               color={cursorColor}
               onSelect={(style) => {
                 updateCursor('Change cursor style', { cursorStyle: style });
-                trackCursor('style', style);
               }}
               preview={(style) =>
                 bindPreview(
@@ -460,7 +454,6 @@ const CursorWidgetBody = () => {
                         updateCursor('Edit cursor name', { cursorLabel: trimmed });
                       }
                       endHistoryGroup('cursor-label');
-                      trackCursor('label_length', trimmed.length);
                     }}
                   />
                 </div>
@@ -481,7 +474,6 @@ const CursorWidgetBody = () => {
                         title={t(`colorName_${COLOR_NAMES[color]}`)}
                         onClick={() => {
                           updateCursor('Change cursor color', { cursorColor: color });
-                          trackCursor('color', COLOR_NAMES[color]);
                         }}
                         className={cn(
                           'size-5 rounded-full border-2 transition-[border-color,transform] duration-150 hover:scale-110',
@@ -504,9 +496,8 @@ const CursorWidgetBody = () => {
                 value={[clampValue(cursorSize, 50, 500)]}
                 onPointerDown={() => beginHistoryGroup('cursor-size', 'Adjust cursor size')}
                 onValueChange={([v]) => updateCursor('Adjust cursor size', { cursorSize: v })}
-                onValueCommit={([v]) => {
+                onValueCommit={() => {
                   endHistoryGroup('cursor-size');
-                  trackCursor('size_percent', v);
                 }}
               />
             </div>
@@ -523,7 +514,6 @@ const CursorWidgetBody = () => {
                   updateCursor('Change cursor click effect', {
                     cursorClickEffect: v as CursorClickEffect,
                   });
-                  trackCursor('click_effect', v);
                 }}
               >
                 <SelectTrigger aria-label={t('clickEffect')}>
@@ -563,7 +553,6 @@ const CursorWidgetBody = () => {
                 onValueChange={(v) => {
                   const sound = v as CursorClickSound;
                   updateCursor('Change click sound', { cursorClickSound: sound });
-                  trackCursor('click_sound', sound);
                   void auditionCursorClickSound(sound, cursorClickSoundVolume);
                 }}
               >
@@ -620,9 +609,8 @@ const CursorWidgetBody = () => {
                   onValueChange={([v]) =>
                     updateCursor('Adjust click volume', { cursorClickSoundVolume: v / 100 })
                   }
-                  onValueCommit={([v]) => {
+                  onValueCommit={() => {
                     endHistoryGroup('cursor-click-volume');
-                    trackCursor('click_sound_volume', v);
                     void auditionCursorClickSound(cursorClickSound, v / 100);
                   }}
                 />
@@ -634,7 +622,6 @@ const CursorWidgetBody = () => {
               checked={cursorClickShrink}
               onCheckedChange={(checked) => {
                 updateCursor('Toggle shrink on click', { cursorClickShrink: checked });
-                trackCursor('click_shrink', checked);
               }}
               switchProps={preview.bind('click-shrink', () => (
                 <PreviewCardBody
@@ -659,7 +646,6 @@ const CursorWidgetBody = () => {
               value={cursorEffect}
               onValueChange={(v) => {
                 updateCursor('Change cursor effect', { cursorEffect: v as CursorEffect });
-                trackCursor('cursor_effect', v);
               }}
             >
               <SelectTrigger aria-label={t('cursorEffect')}>
@@ -698,7 +684,6 @@ const CursorWidgetBody = () => {
               checked={cursorHideWhenIdle}
               onCheckedChange={(checked) => {
                 updateCursor('Change cursor visibility', { cursorHideWhenIdle: checked });
-                trackCursor('hide_when_idle', checked);
               }}
             />
             {cursorHideWhenIdle ? (
@@ -716,9 +701,8 @@ const CursorWidgetBody = () => {
                   onValueChange={([v]) =>
                     updateCursor('Adjust cursor idle delay', { cursorIdleHideSeconds: v })
                   }
-                  onValueCommit={([v]) => {
+                  onValueCommit={() => {
                     endHistoryGroup('cursor-idle-delay');
-                    trackCursor('idle_delay_seconds', v);
                   }}
                 />
               </div>
@@ -768,9 +752,8 @@ const CursorWidgetBody = () => {
                       onValueChange={([v]) =>
                         updateCursor('Adjust cursor rotation', { cursorMaxTilt: v })
                       }
-                      onValueCommit={([v]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('cursor-rotation');
-                        trackCursor('rotation_deg', v);
                       }}
                     />
 
@@ -780,7 +763,6 @@ const CursorWidgetBody = () => {
                       checked={cursorMotionBlur}
                       onCheckedChange={(checked) => {
                         updateCursor('Toggle cursor motion blur', { cursorMotionBlur: checked });
-                        trackCursor('motion_blur', checked);
                       }}
                     />
                     <div className="flex flex-col gap-2">
@@ -810,7 +792,6 @@ const CursorWidgetBody = () => {
                             updateCursor('Change camera follow mode', {
                               cursorContinuousTracking: v === 'smooth',
                             });
-                            trackCursor('continuous_tracking', v === 'smooth');
                           }
                         }}
                         className="w-full"
@@ -832,9 +813,6 @@ const CursorWidgetBody = () => {
                         onValueChange={(v) => {
                           if (v) {
                             updateCursor('Change cursor easing', { cursorHalflife: Number(v) });
-                            const label =
-                              EASING_PRESETS.find((p) => String(p.value) === v)?.label ?? v;
-                            trackCursor('easing', label);
                           }
                         }}
                         className="grid grid-cols-2 gap-1 w-full"

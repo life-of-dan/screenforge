@@ -1,5 +1,4 @@
 import { IconFilm, IconX } from 'src/lib/icons';
-import { trackEvent } from 'src/lib/analytics';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -61,11 +60,6 @@ export const VideoWidget = () => {
   }, [playheadSegmentId]);
 
   const updateSpeed = (segmentId: string, speed: number) => {
-    trackEvent('widget_config_changed', {
-      widget: 'video',
-      property: 'speed',
-      value: speed,
-    });
     commitEdit('Update clip speed', (state) => {
       const affectedSegment = state.mediaSegments.find((s) => s.id === segmentId);
       if (!affectedSegment) {
@@ -280,7 +274,6 @@ export const VideoWidget = () => {
                   size="icon-xs"
                   aria-label={t('ariaDelete', { n: index + 1 })}
                   onClick={() => {
-                    trackEvent('video_clip_deleted', { source: 'widget' });
                     commitEdit('Delete video clip', (state) => ({
                       mediaSegments: state.mediaSegments.filter((s) => s.id !== seg.id),
                       selectedClip: null,

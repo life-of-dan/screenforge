@@ -57,16 +57,6 @@ vi.mock('../../lib/logger', () => ({
   default: loggerMock,
 }));
 
-vi.mock('../../lib/telemetry', () => ({
-  trackMemorySnapshot: vi.fn(),
-  trackEvent: vi.fn(),
-  initTelemetry: vi.fn(),
-  getAnonymousId: vi.fn(),
-  shutdownTelemetry: vi.fn(),
-  // Read when an export window gets its params (the edge-smoothing flag).
-  evaluateFeatureFlag: vi.fn(async () => null),
-}));
-
 vi.mock('./videoMuxer', () => ({
   createExportVideoMuxer: videoMuxerMock.createExportVideoMuxer,
 }));

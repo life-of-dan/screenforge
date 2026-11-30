@@ -76,7 +76,6 @@ import type { MediaTrack } from '../../../../lib/helpers/segments';
 import { resolveTimelineAudioPath } from '../../../../lib/recording/audioSource';
 import { defaultCinematicZoomClip, defaultZoomClip } from '../../../../lib/effects/zoom';
 import { IconAiMagic, IconPlayerRecord, IconVideo, IconZoom } from '../../../../lib/icons';
-import { trackEvent } from '../../../../lib/analytics';
 import { getTimelineWrapperStyle } from './timelineWrapperStyle';
 import {
   DropdownMenu,
@@ -534,7 +533,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
       commitEdit(preset === 'cinematic' ? 'Add cinematic zoom clip' : 'Add zoom clip', (state) => ({
         zoomClips: [...state.zoomClips, clip].sort((a, b) => a.start - b.start),
       }));
-      trackEvent('zoom_clip_added', { source: 'timeline', preset });
     },
     [scaleWidth, commitEdit],
   );
@@ -577,7 +575,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           },
         ].sort((a, b) => a.start - b.start),
       }));
-      trackEvent('text_clip_added', { source: 'timeline' });
     },
     [scaleWidth, commitEdit],
   );
@@ -666,7 +663,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           ],
         }));
         useStore.getState().setLayerHidden('music', false);
-        trackEvent('music_clip_added', { source: 'timeline' });
       } catch {
         // silently ignore — user can retry via widget
       }
@@ -1143,7 +1139,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           musicClips: splitMusicClipsAtTime(state.musicClips, splitPoint),
           selectedClip: null,
         }));
-        trackEvent('music_clip_split');
         return;
       }
 
@@ -1537,7 +1532,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           c.id === action.id ? { ...c, fitToVideo: true, timelineEnd: totalDur } : c,
         ),
       }));
-      trackEvent('music_clip_fit_to_video');
     },
     [commitEdit, totalDur],
   );
@@ -1545,17 +1539,10 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
   const deleteClip = useCallback(
     (action: Pick<TimelineAction, 'id' | 'effectId'>) => {
       if (action.effectId === 'zoom') {
-        const clip = zoomClipsRef.current.find((c) => c.id === action.id);
         commitEdit('Delete zoom clip', (state) => ({
           zoomClips: state.zoomClips.filter((c) => c.id !== action.id),
           selectedClip: null,
         }));
-        trackEvent('zoom_clip_deleted', {
-          source: 'timeline',
-          preset: clip?.preset,
-          scale: clip?.scale,
-          duration_seconds: clip ? Math.round((clip.end - clip.start) * 100) / 100 : undefined,
-        });
         return;
       }
 
@@ -1564,7 +1551,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           textClips: state.textClips.filter((c) => c.id !== action.id),
           selectedClip: null,
         }));
-        trackEvent('text_clip_deleted', { source: 'timeline' });
         return;
       }
 
@@ -1573,7 +1559,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           musicClips: state.musicClips.filter((c) => c.id !== action.id),
           selectedClip: null,
         }));
-        trackEvent('music_clip_deleted', { source: 'timeline' });
         return;
       }
 
@@ -1608,7 +1593,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
               : {}),
           };
         });
-        trackEvent('camera_clip_deleted', { source: 'timeline' });
         return;
       }
 
@@ -1772,10 +1756,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
           ...cameraUpdate,
         };
       });
-
-      if (hasCameraActions) {
-        trackEvent('camera_clip_deleted', { source: 'timeline' });
-      }
 
       setMultiSelectedIds(new Set());
       return;
@@ -1944,7 +1924,6 @@ export const CanvasTimeline = ({ videoRef, availableHeight }: CanvasTimelineProp
         mediaSegments: nextSegments,
         selectedClip: null,
       }));
-      trackEvent('segment_trimmed');
     },
     [commitEdit, orderedSegments, recordingResult, snapTime, totalDur, updateZoomClip],
   );

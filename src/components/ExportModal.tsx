@@ -24,7 +24,6 @@ import {
   isVideoExportFps,
   normalizeExportFpsForFormat,
 } from '../lib/export/gif';
-import { trackEvent } from '../lib/analytics';
 import {
   EXPORT_QUALITY_PRESET,
   EXPORT_SETTINGS_STORAGE_KEY,
@@ -314,7 +313,6 @@ const ExportModal = ({
       preferredDir || undefined,
     );
     if (picked) {
-      trackEvent('export_path_browsed');
       setOutputPath(picked);
       hydratedKeyRef.current = `${recordingName}::${settings.format}`;
       const dir = dirnameFromFilePath(picked);
@@ -434,7 +432,6 @@ const ExportModal = ({
                   value={settings.quality}
                   onValueChange={(v) => {
                     setSettings((prev) => ({ ...prev, quality: v as ExportSettings['quality'] }));
-                    trackEvent('export_settings_changed', { property: 'quality', value: v });
                   }}
                   disabled={isExporting}
                 >
@@ -476,7 +473,6 @@ const ExportModal = ({
                             : DEFAULT_VIDEO_EXPORT_FPS;
                       return { ...prev, format, fps };
                     });
-                    trackEvent('export_settings_changed', { property: 'format', value: v });
                   }}
                   disabled={isExporting}
                 >
@@ -502,7 +498,6 @@ const ExportModal = ({
                       ...prev,
                       resolution: v as ExportSettings['resolution'],
                     }));
-                    trackEvent('export_settings_changed', { property: 'resolution', value: v });
                   }}
                   disabled={isExporting}
                 >
@@ -527,7 +522,6 @@ const ExportModal = ({
                       ...prev,
                       fps: normalizeExportFpsForFormat(prev.format, Number(v)),
                     }));
-                    trackEvent('export_settings_changed', { property: 'fps', value: Number(v) });
                   }}
                   disabled={isExporting}
                 >
@@ -706,7 +700,6 @@ const ExportModal = ({
                   type="button"
                   className="inline-flex cursor-pointer items-center gap-0.5 underline underline-offset-2 transition-colors hover:text-sf-secondary"
                   onClick={() => {
-                    trackEvent('kofi_clicked', { source: 'export_modal' });
                     window.screenforge.openExternalUrl(KOFI_URL);
                   }}
                 >

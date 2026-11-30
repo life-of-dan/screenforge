@@ -20,7 +20,6 @@ import { Button as ButtonWrapper } from 'src/lib/ui/components/primitives/button
 import { toast } from 'sonner';
 import ConfirmModal from 'src/components/ConfirmModal';
 import { useNewRecordingFlow } from '../_hooks/useNewRecordingFlow';
-import { trackEvent } from 'src/lib/analytics';
 import { useProjectPersistence } from 'src/components/ProjectPersistenceProvider';
 import { useShareLibrary } from 'src/hooks/useShareLibrary';
 import { useFeatureFlags } from '../../../hooks/useFeatureFlags';
@@ -109,7 +108,6 @@ export const RecordingWidget = () => {
     }
 
     applyProject(project);
-    trackEvent('project_opened');
   };
 
   const { directorSharing } = useFeatureFlags();
@@ -183,7 +181,6 @@ export const RecordingWidget = () => {
     }
 
     await window.screenforge.deleteProject(pendingDeleteId);
-    trackEvent('project_deleted');
     setPendingDeleteId(null);
   };
 

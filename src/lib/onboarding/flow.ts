@@ -1,22 +1,11 @@
 import type { StartupPermissionStatus } from '../../types';
 
-export type OnboardingStep =
-  | 'welcome'
-  | 'about'
-  | 'permissions'
-  | 'preferences'
-  | 'first-recording';
+export type OnboardingStep = 'welcome' | 'permissions' | 'preferences' | 'first-recording';
 
 /** How onboarding ends: straight into a recording, or into the editor. */
 export type OnboardingOutcome = 'record' | 'editor';
 
-const ALL_STEPS: OnboardingStep[] = [
-  'welcome',
-  'about',
-  'permissions',
-  'preferences',
-  'first-recording',
-];
+const ALL_STEPS: OnboardingStep[] = ['welcome', 'permissions', 'preferences', 'first-recording'];
 
 /** Only macOS asks for Screen Recording and Accessibility up front. */
 export const getOnboardingSteps = (platform: string): OnboardingStep[] =>
@@ -30,20 +19,6 @@ export const getPreviousStep = (steps: OnboardingStep[], current: OnboardingStep
 
 /** Screen recording is required, so setup can't be closed halfway through granting it. */
 export const canDismissOnboarding = (step: OnboardingStep): boolean => step !== 'permissions';
-
-// The same rule Settings → Profile uses.
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-export const isValidEmail = (value: string): boolean => EMAIL_PATTERN.test(value.trim());
-
-export const getInitials = (name: string): string =>
-  name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join('');
 
 export type ScreenPermissionView = 'ask' | 'pending' | 'granted' | 'denied';
 

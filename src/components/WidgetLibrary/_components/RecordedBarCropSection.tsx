@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
-import { trackEvent } from 'src/lib/analytics';
 import { getInitialPlaybackTime } from 'src/lib/helpers/segments';
 import type { RecordedBarSettings } from 'src/lib/effects/frame';
 import type { RecordedBarCropMode } from 'src/lib/window-bar';
@@ -63,11 +62,6 @@ export const RecordedBarCropSection = () => {
       return;
     }
     commitBar('Change recorded toolbar crop', withRecordedBarMode(bar, mode));
-    trackEvent('widget_config_changed', {
-      widget: 'frame',
-      property: 'recorded_bar',
-      value: mode,
-    });
     if (mode !== 'manual' && editingLine) {
       setIsCropEditing(false);
     }

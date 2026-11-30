@@ -12,11 +12,6 @@ export type SupportedLanguageCode = (typeof SUPPORTED_LANGUAGES)[number]['code']
 
 const SUPPORTED_CODES = SUPPORTED_LANGUAGES.map((l) => l.code) as string[];
 
-export interface UserProfile {
-  name: string;
-  email: string;
-}
-
 export function detectBrowserLanguage(): string {
   if (typeof navigator === 'undefined') {
     return 'en';

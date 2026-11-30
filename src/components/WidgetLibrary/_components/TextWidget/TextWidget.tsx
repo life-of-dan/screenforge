@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from 'src/store';
 import type { TextClip } from 'src/store';
-import { trackEvent } from 'src/lib/analytics';
 import {
   Button,
   Input,
@@ -563,7 +562,6 @@ export const TextWidget = () => {
     commitEdit('Add text clip', (state) => ({
       textClips: [...state.textClips, clip].sort((a, b) => a.start - b.start),
     }));
-    trackEvent('text_clip_added', { source: 'widget' });
     setExpandedId(id);
     setSelectedClip({ id, effectId: 'text' });
   };
@@ -576,7 +574,6 @@ export const TextWidget = () => {
     if (expandedId === id) {
       setExpandedId(null);
     }
-    trackEvent('text_clip_deleted');
   };
 
   const handleUpdate = (id: string, patch: Partial<TextClip>) => {

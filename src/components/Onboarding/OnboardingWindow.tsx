@@ -2,21 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
-import { identifyUser, trackEvent } from '../../lib/analytics';
 import {
   IconAlertCircle,
-  IconAnalytics,
   IconCheck,
   IconChevronLeft,
   IconDeviceDesktop,
   IconDownload,
   IconGlobe,
-  IconInfo,
   IconLoading,
   IconPointer,
   IconX,
 } from '../../lib/icons';
-import { PRIVACY_POLICY_URL } from '../../lib/siteLinks';
 import { SUPPORTED_LANGUAGES, detectBrowserLanguage } from '../../lib/userProfile';
 import {
   canDismissOnboarding,
@@ -25,10 +21,9 @@ import {
   getOnboardingWindowHeight,
   getPreviousStep,
   getScreenPermissionView,
-  isValidEmail,
 } from '../../lib/onboarding/flow';
 import type { OnboardingOutcome, OnboardingStep } from '../../lib/onboarding/flow';
-import type { DirectorAccountState, OnboardingState, StartupPermissionMap } from '../../types';
+import type { OnboardingState, StartupPermissionMap } from '../../types';
 import { OnboardingHero } from './OnboardingHero';
 import { useTravellingDot } from './useTravellingDot';
 import './onboarding.css';
@@ -44,12 +39,7 @@ type FooterAction = {
   secondary?: { label: string; onClick: () => void };
 };
 
-// Saving shows its spinner at least this long, like Settings, so it reads as a step.
-const MIN_SAVE_MS = 400;
 const LEAVE_MS = 260;
-const SIGNED_OUT: DirectorAccountState = { status: 'signed-out' };
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const toSupportedLanguage = (code: string): string => {
   const base = code.split('-')[0];
@@ -64,7 +54,6 @@ const formatBytes = (bytes: number): string =>
 /** The first-run window (`#onboarding`): its own compact window before the editor opens. */
 export const OnboardingWindow = () => {
   const { t } = useTranslation('onboarding');
-  const { t: tCommon } = useTranslation('common');
   const api = window.screenforge;
 
   const [ready, setReady] = useState(false);
@@ -75,12 +64,6 @@ export const OnboardingWindow = () => {
   const [leaving, setLeaving] = useState<Leaving | null>(null);
   const leaveKey = useRef(0);
 
-  // About you
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [emailTouched, setEmailTouched] = useState(false);
-  const [fromDirector, setFromDirector] = useState(false);
-  const [productUpdates, setProductUpdates] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Permissions (macOS)
@@ -92,12 +75,7 @@ export const OnboardingWindow = () => {
   // Preferences
   const systemLanguage = useMemo(() => toSupportedLanguage(detectBrowserLanguage()), []);
   const [language, setLanguage] = useState(() => toSupportedLanguage(i18n.language || 'en'));
-  const [usage, setUsage] = useState(true);
   const [prefsSaveFailed, setPrefsSaveFailed] = useState(false);
-  // Whether the saved choices were read; if not, only choices the user changed are saved.
-  const [settingsKnown, setSettingsKnown] = useState(false);
-  const [productUpdatesChanged, setProductUpdatesChanged] = useState(false);
-  const [usageChanged, setUsageChanged] = useState(false);
 
   // FFmpeg, on the last step and only when it's missing
   const [ffmpeg, setFfmpeg] = useState<FfmpegState>('unknown');
@@ -137,44 +115,6 @@ export const OnboardingWindow = () => {
         setRelaunched(true);
       }
 
-      // Saved choices pre-fill the steps (tried twice). If they still can't be read, the
-      // defaults on screen aren't saved over them unless the user changes them.
-      const readSettings = async () => {
-        for (let attempt = 1; attempt <= 2; attempt += 1) {
-          try {
-            return await api.getSettings();
-          } catch (error) {
-            api.writeDiagnosticLog('onboarding.settings-failed', {
-              attempt,
-              message: String(error),
-            });
-          }
-        }
-        return null;
-      };
-      const [settings, account] = await Promise.all([
-        readSettings(),
-        api.getDirectorAccount().catch(() => SIGNED_OUT),
-      ]);
-      if (cancelled) {
-        return;
-      }
-      if (settings) {
-        setName(settings.profile.name);
-        setProductUpdates(settings.productUpdates ?? false);
-        setUsage(settings.telemetryEnabled);
-        setSettingsKnown(true);
-      }
-      if (settings?.profile.email) {
-        setEmail(settings.profile.email);
-      } else if (account.status === 'signed-in') {
-        setEmail(account.user.email);
-        setFromDirector(true);
-      }
-      trackEvent('onboarding_step_viewed', {
-        step: state.resumeStep ?? 'welcome',
-        resumed: Boolean(state.resumeStep),
-      });
       setReady(true);
     };
     void load();
@@ -215,7 +155,6 @@ export const OnboardingWindow = () => {
       setLeaving({ step, direction: dir, key: leaveKey.current });
       setDirection(dir);
       setStep(next);
-      trackEvent('onboarding_step_viewed', { step: next });
     },
     [step],
   );
@@ -225,45 +164,10 @@ export const OnboardingWindow = () => {
 
   const finish = useCallback(
     (outcome: OnboardingOutcome) => {
-      trackEvent('onboarding_completed', { outcome, step });
       api.finishOnboarding(outcome);
     },
     [api, step],
   );
-
-  // ── About you ──
-  const emailInvalid = emailTouched && email.trim() !== '' && !isValidEmail(email);
-
-  const saveProfile = async () => {
-    if (!isValidEmail(email)) {
-      setEmailTouched(true);
-      return;
-    }
-    const profile = { name: name.trim(), email: email.trim() };
-    setSaving(true);
-    try {
-      const patch =
-        settingsKnown || productUpdatesChanged ? { profile, productUpdates } : { profile };
-      await Promise.all([api.saveSettings(patch), wait(MIN_SAVE_MS)]);
-      // Reported only once it's actually saved.
-      identifyUser(profile);
-      trackEvent('onboarding_profile_saved', {
-        has_name: Boolean(profile.name),
-        product_updates: productUpdates,
-        from_director: fromDirector,
-      });
-    } catch (error) {
-      // Never blocks the flow; the profile can be set again in Settings.
-      api.writeDiagnosticLog('onboarding.profile-save-failed', { message: String(error) });
-    }
-    setSaving(false);
-    goNext();
-  };
-
-  const skipProfile = () => {
-    trackEvent('onboarding_profile_skipped');
-    goNext();
-  };
 
   // ── Permissions ──
   // Each read starts a helper process on macOS; only the latest one started may update the view.
@@ -303,7 +207,6 @@ export const OnboardingWindow = () => {
 
   const allowScreen = async () => {
     setScreenRequested(true);
-    trackEvent('onboarding_permission_requested', { permission: 'screen' });
     try {
       await api.requestOnboardingPermission('screen');
     } finally {
@@ -317,7 +220,6 @@ export const OnboardingWindow = () => {
   };
 
   const allowAccessibility = async () => {
-    trackEvent('onboarding_permission_requested', { permission: 'accessibility' });
     try {
       await api.requestOnboardingPermission('accessibility');
     } finally {
@@ -327,7 +229,6 @@ export const OnboardingWindow = () => {
 
   const quitAndReopen = async () => {
     setRelaunching(true);
-    trackEvent('onboarding_relaunch_requested');
     try {
       await api.setOnboardingResumeStep('permissions');
     } catch (error) {
@@ -349,17 +250,14 @@ export const OnboardingWindow = () => {
     setSaving(true);
     setPrefsSaveFailed(false);
     try {
-      await api.saveSettings(
-        settingsKnown || usageChanged ? { language, telemetryEnabled: usage } : { language },
-      );
+      await api.saveSettings({ language });
     } catch (error) {
-      // Usage sharing is a privacy choice: don't move on until it's saved.
+      // Don't move on until it's saved.
       api.writeDiagnosticLog('onboarding.preferences-save-failed', { message: String(error) });
       setPrefsSaveFailed(true);
       setSaving(false);
       return;
     }
-    trackEvent('onboarding_preferences_saved', { language, telemetry_enabled: usage });
     setSaving(false);
     goNext();
   };
@@ -414,14 +312,6 @@ export const OnboardingWindow = () => {
   // ── Footer ──
   const footer: FooterAction = (() => {
     switch (step) {
-      case 'about':
-        return {
-          label: t('continue'),
-          onClick: () => void saveProfile(),
-          disabled: !saving && !isValidEmail(email),
-          busy: saving,
-          secondary: saving ? undefined : { label: t('skipForNow'), onClick: skipProfile },
-        };
       case 'permissions':
         return screenView === 'pending'
           ? { label: t('quitAndReopen'), onClick: () => void quitAndReopen(), busy: relaunching }
@@ -510,84 +400,6 @@ export const OnboardingWindow = () => {
   const renderStep = (target: OnboardingStep, active: boolean): ReactNode => {
     const id = (value: string) => (active ? value : undefined);
     switch (target) {
-      case 'about': {
-        const hint = emailInvalid ? 'error' : fromDirector ? 'director' : null;
-        return (
-          <>
-            <div className="ob-copy">
-              <h1 className="ob-title">{t('about_title')}</h1>
-              <p className="ob-desc">
-                {t('about_desc')}{' '}
-                <button
-                  type="button"
-                  className="ob-link"
-                  onClick={() => api.openExternalUrl(PRIVACY_POLICY_URL)}
-                >
-                  {t('privacyPolicy')}
-                </button>
-              </p>
-            </div>
-            <div className="ob-fields">
-              <div className="ob-pair">
-                <input
-                  id={id('ob-name')}
-                  className="ob-input"
-                  type="text"
-                  autoComplete="name"
-                  aria-label={t('name_label')}
-                  placeholder={t('name_placeholder')}
-                  value={name}
-                  disabled={saving}
-                  onChange={(event) => setName(event.target.value)}
-                />
-                <input
-                  id={id('ob-email')}
-                  className="ob-input"
-                  type="email"
-                  autoComplete="email"
-                  aria-label={t('email_label')}
-                  aria-invalid={emailInvalid}
-                  aria-describedby={hint && active ? 'ob-email-hint' : undefined}
-                  placeholder={t('email_placeholder')}
-                  value={email}
-                  disabled={saving}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setFromDirector(false);
-                  }}
-                  onFocus={() => setEmailTouched(false)}
-                  onBlur={() => setEmailTouched(true)}
-                />
-              </div>
-              {hint && (
-                <div className="ob-under">
-                  <span
-                    id={id('ob-email-hint')}
-                    className="ob-under-msg"
-                    data-tone={hint === 'error' ? 'error' : undefined}
-                    title={hint === 'director' ? tCommon('directorInfo') : undefined}
-                  >
-                    {hint === 'error' ? <IconAlertCircle size={16} /> : <IconInfo size={16} />}
-                    {hint === 'error' ? t('email_invalid') : t('email_fromDirector')}
-                  </span>
-                </div>
-              )}
-              <label className="ob-check">
-                <input
-                  type="checkbox"
-                  checked={productUpdates}
-                  disabled={saving}
-                  onChange={(event) => {
-                    setProductUpdates(event.target.checked);
-                    setProductUpdatesChanged(true);
-                  }}
-                />
-                {t('productUpdates')}
-              </label>
-            </div>
-          </>
-        );
-      }
       case 'permissions': {
         const granted = (
           <span className="ob-state">
@@ -701,27 +513,6 @@ export const OnboardingWindow = () => {
                   ))}
                 </select>
               </div>
-              <div className="ob-row">
-                <IconAnalytics size={18} />
-                <div className="ob-row-text">
-                  <span className="ob-row-name">{t('usage_name')}</span>
-                  <span className="ob-row-sub">{t('usage_desc')}</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  className="ob-switch"
-                  aria-checked={usage}
-                  aria-label={t('usage_name')}
-                  disabled={saving}
-                  onClick={() => {
-                    setUsage((value) => !value);
-                    setUsageChanged(true);
-                  }}
-                >
-                  <i />
-                </button>
-              </div>
             </div>
             {prefsSaveFailed && (
               <p className="ob-row-sub ob-error" role="alert">
@@ -810,9 +601,6 @@ export const OnboardingWindow = () => {
       <OnboardingHero
         step={step}
         language={language}
-        name={name}
-        email={email}
-        productUpdates={productUpdates}
         screenOn={screenView === 'granted' || screenView === 'pending'}
       />
 

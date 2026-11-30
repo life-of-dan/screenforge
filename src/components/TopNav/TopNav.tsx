@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { trackEvent } from 'src/lib/analytics';
 import { readableErrorMessage } from 'src/lib/ipcError';
 import { IconPencil } from 'src/lib/icons';
 import { cn } from 'src/lib/utils';
@@ -433,10 +432,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
           const milestone = pendingMilestoneRef.current;
           if (milestone !== null) {
             pendingMilestoneRef.current = null;
-            trackEvent('milestone_kofi_shown', {
-              export_count: milestone * MILESTONE_EXPORT_COUNT,
-              milestone,
-            });
             setMilestoneNumber(milestone);
             setMilestoneKofiOpen(true);
           }

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { trackEvent } from 'src/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import {
   preloadWallpapers,
@@ -155,7 +154,6 @@ const FrameWidgetBody = () => {
       setIsCustomSelected(true);
       setCustomWallpaperUrl(dataUrl);
       patchBackground('Change wallpaper', { wallpaperSeed: CUSTOM_WALLPAPER_SEED });
-      trackFrame('wallpaper_seed', CUSTOM_WALLPAPER_SEED);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -171,9 +169,6 @@ const FrameWidgetBody = () => {
     requestPauseAndSeekTo(getInitialPlaybackTime(mediaSegments));
     commitEdit(label, updater);
   };
-
-  const trackFrame = (property: string, value: unknown) =>
-    trackEvent('widget_config_changed', { widget: 'frame', property, value });
 
   const patchBackground = (label: string, patch: Partial<BackgroundSettings>) => {
     commitFrameEdit(label, (state) => ({
@@ -218,9 +213,6 @@ const FrameWidgetBody = () => {
     commitFrameEdit(label, (state) => ({
       frame: withWindowBar(state.frame, { ...windowBar, ...patch, enabled: true }),
     }));
-    if (patch.style) {
-      trackFrame('window_bar_style', patch.style);
-    }
     // No bar, no recorded toolbar section: close its line editor with it.
     if (patch.style === 'none' && isEditingAnyCrop && cropEditTarget === 'recordedBar') {
       setIsCropEditing(false);
@@ -353,7 +345,6 @@ const FrameWidgetBody = () => {
             onValueChange={(value) => {
               if (value) {
                 patchBackground('Change background type', { type: value as BackgroundType });
-                trackFrame('background_type', value);
               }
             }}
             className="w-full"
@@ -382,7 +373,6 @@ const FrameWidgetBody = () => {
                   onClick={() => {
                     setIsCustomSelected(false);
                     patchBackground('Change wallpaper', { wallpaperSeed: index });
-                    trackFrame('wallpaper_seed', index);
                   }}
                 >
                   <img
@@ -409,7 +399,6 @@ const FrameWidgetBody = () => {
                   onClick={() => {
                     setIsCustomSelected(true);
                     patchBackground('Change wallpaper', { wallpaperSeed: CUSTOM_WALLPAPER_SEED });
-                    trackFrame('wallpaper_seed', CUSTOM_WALLPAPER_SEED);
                   }}
                 >
                   <img
@@ -614,9 +603,8 @@ const FrameWidgetBody = () => {
                 onValueChange={([value]) =>
                   patchBackground('Adjust frame padding', { padding: value / 100 })
                 }
-                onValueCommit={([value]) => {
+                onValueCommit={() => {
                   endHistoryGroup('frame-padding');
-                  trackFrame('padding_percent', value);
                 }}
               />
             </div>
@@ -635,9 +623,8 @@ const FrameWidgetBody = () => {
                 onValueChange={([value]) =>
                   patchBackground('Adjust corner radius', { cornerRadius: value })
                 }
-                onValueCommit={([value]) => {
+                onValueCommit={() => {
                   endHistoryGroup('frame-corner-radius');
-                  trackFrame('corner_radius_px', value);
                 }}
               />
             </div>
@@ -713,9 +700,8 @@ const FrameWidgetBody = () => {
                 onValueChange={([value]) =>
                   patchBackground('Adjust shadow blur', { shadowBlur: value })
                 }
-                onValueCommit={([value]) => {
+                onValueCommit={() => {
                   endHistoryGroup('frame-shadow-blur');
-                  trackFrame('shadow_blur_px', value);
                 }}
               />
             </div>
@@ -734,9 +720,8 @@ const FrameWidgetBody = () => {
                 onValueChange={([value]) =>
                   patchBackground('Adjust shadow opacity', { shadowOpacity: value / 100 })
                 }
-                onValueCommit={([value]) => {
+                onValueCommit={() => {
                   endHistoryGroup('frame-shadow-opacity');
-                  trackFrame('shadow_opacity_percent', value);
                 }}
               />
             </div>

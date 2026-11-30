@@ -1,5 +1,4 @@
 import { ASPECT_RATIO_PRESETS, type AspectRatioPreset } from 'src/lib/effects/frame/analyze';
-import { trackEvent } from 'src/lib/analytics';
 import { Select, SelectContent, SelectItem, SelectTrigger } from 'src/lib/ui';
 import { useStore } from '../../../store';
 import { useShallow } from 'zustand/react/shallow';
@@ -94,7 +93,6 @@ export const CanvasRatioDropdown = () => {
     ASPECT_RATIO_PRESETS.find((p) => p.id === frame.aspectRatioId) ?? ASPECT_RATIO_PRESETS[0];
 
   const handleChange = (value: string) => {
-    trackEvent('widget_config_changed', { widget: 'frame', property: 'aspectRatioId', value });
     requestPauseAndSeekTo(getInitialPlaybackTime(mediaSegments));
     commitEdit('Change aspect ratio', (state) => ({
       frame: { ...state.frame, aspectRatioId: value },

@@ -5,7 +5,6 @@ import { useDirectorAccount } from 'src/hooks/useDirectorAccount';
 import { useShareJob } from 'src/hooks/useShareJob';
 import { IconCopy, IconLink } from 'src/lib/icons';
 import { formatShareDate, isShareableFormat, shareExpiry } from 'src/lib/share';
-import { trackEvent } from 'src/lib/analytics';
 import { DirectorInfoTip } from '../Director/DirectorInfoTip';
 import { DirectorMark } from '../Director/DirectorMark';
 import { Button, Progress, Spinner } from 'src/lib/ui';
@@ -90,15 +89,11 @@ export const SharePanel = ({ filePath, format, durationS, title, projectId }: Sh
     job.status !== 'idle' && job.filePath === filePath ? job : { status: 'idle' };
 
   const startShare = () => {
-    trackEvent('share_link_started', { format, resumed: canResume });
     void window.screenforge
       .shareVideo({ filePath, projectId, title, durationS })
       .then((result) => {
-        if (result.status === 'done') {
-          trackEvent('share_link_created', { format });
-        } else if (result.status === 'failed') {
+        if (result.status === 'failed') {
           setCanResume(result.resumable);
-          trackEvent('share_link_failed', { error: result.error });
         }
       })
       .catch(() => undefined);

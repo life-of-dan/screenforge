@@ -6,7 +6,6 @@ import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
-import { trackEvent } from 'src/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../../store';
 import { usePixiRenderer } from '../../../hooks/usePixiRenderer';
@@ -129,57 +128,51 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
   const [isHovered, setIsHovered] = useState(false);
   const [isFlashing, setIsFlashing] = useState(false);
 
-  const handleCapture = useCallback(
-    async (source: 'button' | 'shortcut' = 'button') => {
-      // The preview only draws as many pixels as it shows; a frame screenshot is
-      // drawn again at the recording's full resolution.
-      const canvas = capturePreviewFrameCanvas() ?? canvasRef.current;
-      if (!canvas) {
-        return;
-      }
-      playShutterSound();
-      setIsFlashing(true);
-      setTimeout(() => setIsFlashing(false), 180);
+  const handleCapture = useCallback(async () => {
+    // The preview only draws as many pixels as it shows; a frame screenshot is
+    // drawn again at the recording's full resolution.
+    const canvas = capturePreviewFrameCanvas() ?? canvasRef.current;
+    if (!canvas) {
+      return;
+    }
+    playShutterSound();
+    setIsFlashing(true);
+    setTimeout(() => setIsFlashing(false), 180);
 
-      const { width, height } = canvas;
-      // toBlob snapshots the canvas now and encodes without blocking the UI.
-      const pngPromise = canvasToPng(canvas);
+    const { width, height } = canvas;
+    // toBlob snapshots the canvas now and encodes without blocking the UI.
+    const pngPromise = canvasToPng(canvas);
 
-      const thumb = document.createElement('canvas');
-      const ratio = canvas.width / Math.max(canvas.height, 1);
-      thumb.width = 112;
-      thumb.height = Math.round(112 / ratio);
-      thumb.getContext('2d')?.drawImage(canvas, 0, 0, thumb.width, thumb.height);
-      const thumbUrl = thumb.toDataURL('image/jpeg', 0.8);
+    const thumb = document.createElement('canvas');
+    const ratio = canvas.width / Math.max(canvas.height, 1);
+    thumb.width = 112;
+    thumb.height = Math.round(112 / ratio);
+    thumb.getContext('2d')?.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+    const thumbUrl = thumb.toDataURL('image/jpeg', 0.8);
 
-      try {
-        const png = await pngPromise;
-        const filePath = await window.screenforge.saveScreenshot(png);
-        trackEvent('screenshot_captured', { source });
-        const openInEditor = () => {
-          useStore
-            .getState()
-            .openScreenshotEditor({ kind: 'frame', imageUrl: createPngUrl(png), width, height });
-          trackEvent('screenshot_editor_opened', { kind: 'frame' });
-        };
-        toast.custom(
-          (id) => (
-            <ScreenshotToast
-              id={id}
-              thumbnail={thumbUrl}
-              filePath={filePath}
-              onAnnotate={openInEditor}
-            />
-          ),
-          { duration: 4000, unstyled: true },
-        );
-      } catch {
-        trackEvent('screenshot_failed', { source });
-        toast.error(t('screenshotFailed'));
-      }
-    },
-    [canvasRef, t],
-  );
+    try {
+      const png = await pngPromise;
+      const filePath = await window.screenforge.saveScreenshot(png);
+      const openInEditor = () => {
+        useStore
+          .getState()
+          .openScreenshotEditor({ kind: 'frame', imageUrl: createPngUrl(png), width, height });
+      };
+      toast.custom(
+        (id) => (
+          <ScreenshotToast
+            id={id}
+            thumbnail={thumbUrl}
+            filePath={filePath}
+            onAnnotate={openInEditor}
+          />
+        ),
+        { duration: 4000, unstyled: true },
+      );
+    } catch {
+      toast.error(t('screenshotFailed'));
+    }
+  }, [canvasRef, t]);
 
   useHotkeys('backquote', () => setFocusMode(!useStore.getState().focusMode), {
     enableOnFormTags: true,

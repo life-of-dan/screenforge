@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next';
-import { trackEvent } from 'src/lib/analytics';
 import { Button, Dialog, DialogClose, DialogContent } from '../../../lib/ui';
 import { IconCoffee, IconX } from 'src/lib/icons';
 
@@ -25,13 +24,11 @@ export const KofiModal = ({ open, milestoneNumber, onClose }: KofiModalProps) =>
   const description = MILESTONE_DESCRIPTIONS[descriptionIndex];
 
   const handleKofiClick = () => {
-    trackEvent('kofi_clicked', { source: 'milestone_kofi_modal', milestone: milestoneNumber });
     window.screenforge.openExternalUrl(KOFI_URL);
     onClose();
   };
 
   const handleDismiss = () => {
-    trackEvent('kofi_modal_dismissed', { milestone: milestoneNumber });
     onClose();
   };
 

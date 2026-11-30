@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
-import { trackEvent } from 'src/lib/analytics';
 import { useStore } from 'src/store';
 import type { MusicClip } from 'src/store';
 import { Button, Slider } from 'src/lib/ui';
@@ -108,7 +107,6 @@ export const MusicWidget = () => {
         };
         setMusicClips([...musicClips, newClip]);
         useStore.getState().setLayerHidden('music', false);
-        trackEvent('music_clip_added', { source: 'widget' });
         setSelectedClip({
           id: newClip.id,
           start: newClip.timelineStart,
@@ -141,7 +139,6 @@ export const MusicWidget = () => {
     if (expandedId === clipId) {
       setSelectedClip(null);
     }
-    trackEvent('music_clip_deleted', { source: 'widget' });
   };
 
   const updateClip = (clipId: string, patch: Partial<MusicClip>) => {
@@ -301,11 +298,8 @@ export const MusicWidget = () => {
                             beginHistoryGroup(`music-vol-${clip.id}`, 'Adjust music volume')
                           }
                           onValueChange={([v]) => updateClip(clip.id, { volume: v })}
-                          onValueCommit={([v]) => {
+                          onValueCommit={() => {
                             endHistoryGroup(`music-vol-${clip.id}`);
-                            trackEvent('music_clip_volume_changed', {
-                              volume: Math.round(v * 100),
-                            });
                           }}
                         />
                       </div>

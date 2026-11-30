@@ -8,7 +8,6 @@ import {
   createRecordingSession,
   defaultClipIntro,
 } from './editor-session';
-import { trackEvent } from '../lib/analytics';
 import { normalizeZoomClips } from '../lib/effects/zoom/clip';
 import { DEFAULT_CAMERA_SETTINGS } from './defaults';
 import { cloneMotionClips } from '../lib/animation/motionClips';
@@ -600,7 +599,6 @@ export const useStore = create<AppStore>((set, get) => {
       }
 
       const entry = state.past[state.past.length - 1];
-      trackEvent('undo_triggered', { action_label: entry.label });
       const currentSnapshot = createSnapshot(state);
       const nextPast = state.past.slice(0, -1);
       const nextFuture = [{ label: entry.label, snapshot: currentSnapshot }, ...state.future];
@@ -630,7 +628,6 @@ export const useStore = create<AppStore>((set, get) => {
       }
 
       const entry = state.future[0];
-      trackEvent('redo_triggered', { action_label: entry.label });
       const currentSnapshot = createSnapshot(state);
       const nextPast = trimPast([...state.past, { label: entry.label, snapshot: currentSnapshot }]);
       const nextFuture = state.future.slice(1);

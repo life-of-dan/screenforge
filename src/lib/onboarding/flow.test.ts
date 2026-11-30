@@ -1,60 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
   canDismissOnboarding,
-  getInitials,
   getNextStep,
   getOnboardingSteps,
   getOnboardingWindowHeight,
   getPreviousStep,
   getScreenPermissionView,
-  isValidEmail,
 } from './flow';
 
 describe('onboarding steps', () => {
   it('asks for permissions on macOS only', () => {
     expect(getOnboardingSteps('darwin')).toEqual([
       'welcome',
-      'about',
       'permissions',
       'preferences',
       'first-recording',
     ]);
-    expect(getOnboardingSteps('win32')).toEqual([
-      'welcome',
-      'about',
-      'preferences',
-      'first-recording',
-    ]);
+    expect(getOnboardingSteps('win32')).toEqual(['welcome', 'preferences', 'first-recording']);
     expect(getOnboardingSteps('linux')).not.toContain('permissions');
   });
 
   it('moves forward and back within the steps', () => {
     const steps = getOnboardingSteps('win32');
-    expect(getNextStep(steps, 'about')).toBe('preferences');
+    expect(getNextStep(steps, 'welcome')).toBe('preferences');
     expect(getNextStep(steps, 'first-recording')).toBe('first-recording');
-    expect(getPreviousStep(steps, 'preferences')).toBe('about');
+    expect(getPreviousStep(steps, 'preferences')).toBe('welcome');
     expect(getPreviousStep(steps, 'welcome')).toBe('welcome');
   });
 
   it('cannot be dismissed while screen recording is being set up', () => {
     expect(canDismissOnboarding('permissions')).toBe(false);
-    expect(canDismissOnboarding('about')).toBe(true);
-  });
-});
-
-describe('profile helpers', () => {
-  it('accepts the same emails as Settings', () => {
-    expect(isValidEmail('sam@example.com')).toBe(true);
-    expect(isValidEmail('  sam@example.com ')).toBe(true);
-    expect(isValidEmail('sam@example')).toBe(false);
-    expect(isValidEmail('')).toBe(false);
-  });
-
-  it('makes initials for the profile preview', () => {
-    expect(getInitials('Sam Rivera')).toBe('SR');
-    expect(getInitials('  ada  ')).toBe('A');
-    expect(getInitials('Mary Ann Lee')).toBe('MA');
-    expect(getInitials('')).toBe('');
+    expect(canDismissOnboarding('preferences')).toBe(true);
   });
 });
 

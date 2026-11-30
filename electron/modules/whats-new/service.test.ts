@@ -10,8 +10,6 @@ const electronMock = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({ app: electronMock.app }));
-vi.mock('../../lib/telemetry', () => ({ setTelemetryEnabled: vi.fn() }));
-
 const readSettingsFile = (userData: string) =>
   JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')) as Record<
     string,

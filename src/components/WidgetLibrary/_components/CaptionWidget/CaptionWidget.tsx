@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from 'src/store';
-import { trackEvent } from 'src/lib/analytics';
 import {
   Button,
   ContextMenu,
@@ -454,11 +453,6 @@ export const CaptionWidget = () => {
         'en',
       );
       setCaptions({ ...captions, segments, model: selectedModel });
-      trackEvent('captions_transcribed', {
-        model: selectedModel,
-        segment_count: segments.length,
-        duration_seconds: Math.round(recordingResult.duration),
-      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes('cancelled')) {
@@ -482,7 +476,6 @@ export const CaptionWidget = () => {
   };
 
   const handleDeleteSegment = (id: string) => {
-    trackEvent('caption_deleted');
     commitEdit('Delete caption', (state) => ({
       captions: {
         ...state.captions,
@@ -494,7 +487,6 @@ export const CaptionWidget = () => {
   };
 
   const handleEditSegment = (id: string, newText: string) => {
-    trackEvent('caption_edited');
     commitEdit('Edit caption', (state) => ({
       captions: {
         ...state.captions,
@@ -554,7 +546,6 @@ export const CaptionWidget = () => {
         enabled={captions.captionsEnabled}
         onToggle={(checked) => {
           setCaptions({ ...liveCaption(), captionsEnabled: checked });
-          trackEvent('captions_enabled_toggled', { enabled: checked });
         }}
       >
         <div className="flex shrink-0 flex-col gap-3 px-3">

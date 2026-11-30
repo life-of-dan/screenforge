@@ -9,17 +9,15 @@ import {
   IconDeviceDesktop,
   IconGrip,
   IconMicrophone,
-  IconUser,
   IconVideo,
   IconX,
 } from '../../lib/icons';
 import { SUPPORTED_LANGUAGES } from '../../lib/userProfile';
-import { getInitials, type OnboardingStep } from '../../lib/onboarding/flow';
+import type { OnboardingStep } from '../../lib/onboarding/flow';
 
 // Where the "camera" sits on the wallpaper for each step.
 const FRAMING: Record<OnboardingStep, string> = {
   welcome: 'scale(1)',
-  about: 'scale(1.3) translate(-7%, 5%)',
   permissions: 'scale(1.45) translate(9%, -3%)',
   preferences: 'scale(1.25) translate(-5%, -7%)',
   'first-recording': 'scale(1.08) translate(0, 3%)',
@@ -31,21 +29,11 @@ const MENU_BAR_TIME = new Date(2026, 10, 24, 9, 41);
 type OnboardingHeroProps = {
   step: OnboardingStep;
   language: string;
-  name: string;
-  email: string;
-  productUpdates: boolean;
   screenOn: boolean;
 };
 
 /** The picture at the top: a Mac screen with one piece of Screenforge on it per step. */
-export const OnboardingHero = ({
-  step,
-  language,
-  name,
-  email,
-  productUpdates,
-  screenOn,
-}: OnboardingHeroProps) => {
+export const OnboardingHero = ({ step, language, screenOn }: OnboardingHeroProps) => {
   const { t } = useTranslation('onboarding');
   const clock = useMemo(() => {
     try {
@@ -58,7 +46,6 @@ export const OnboardingHero = ({
       return '9:41';
     }
   }, [language]);
-  const initials = getInitials(name);
 
   return (
     <div className="ob-hero app-drag" aria-hidden="true">
@@ -72,25 +59,6 @@ export const OnboardingHero = ({
 
         <div className="ob-scene" data-on={step === 'welcome'}>
           <img className="ob-app-icon" src={appIconSrc} alt="" />
-        </div>
-
-        <div className="ob-scene" data-on={step === 'about'}>
-          <div className="ob-glass ob-profile">
-            <div className="ob-profile-who">
-              <div className="ob-avatar">{initials || <IconUser size={18} />}</div>
-              <div style={{ minWidth: 0 }}>
-                <div className="ob-profile-name">{name.trim() || t('name_placeholder')}</div>
-                <div className="ob-profile-email">{email.trim() || t('email_placeholder')}</div>
-              </div>
-            </div>
-            <div className="ob-profile-sep" />
-            <div className="ob-profile-opt">
-              <span>{t('scene_productUpdates')}</span>
-              <span className="ob-mini-switch" data-on={productUpdates}>
-                <i />
-              </span>
-            </div>
-          </div>
         </div>
 
         <div className="ob-scene ob-scene-top" data-on={step === 'permissions'}>

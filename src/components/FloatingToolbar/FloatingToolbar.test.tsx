@@ -226,7 +226,6 @@ function createScreenforgeMock(backend: CaptureBackend) {
     minimizeToDock: vi.fn(),
     showMain: vi.fn(),
     writeDiagnosticLog: vi.fn(),
-    trackEvent: vi.fn(),
     identifyUser: vi.fn(),
   };
 }
@@ -423,14 +422,6 @@ describe('FloatingToolbar recording widget', () => {
 
       await waitFor(() => expect(screenforge.recordingFailed).toHaveBeenCalledWith(message));
       expect(screenforge.recordingFinished).not.toHaveBeenCalled();
-      expect(screenforge.trackEvent).toHaveBeenCalledWith(
-        'recording_failed',
-        expect.objectContaining({ error: message }),
-      );
-      expect(screenforge.trackEvent).not.toHaveBeenCalledWith(
-        'recording_completed',
-        expect.anything(),
-      );
     });
 
     it('stops and explains why when the recorded display is disconnected', async () => {

@@ -4,8 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScreenshotCapture, StylePreset } from 'src/types';
 import { ScreenshotEditor } from './ScreenshotEditor';
 
-vi.mock('src/lib/analytics', () => ({ trackEvent: vi.fn() }));
-
 // WebGL is not available in jsdom; a stand-in renderer records what the editor asks of it.
 const studio = vi.hoisted(() => ({
   fail: false,

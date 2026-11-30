@@ -68,12 +68,6 @@ vi.mock('../../lib/logger', () => ({
   writeRendererDiagnostic: vi.fn(),
 }));
 
-vi.mock('../../lib/telemetry', () => ({
-  trackEvent: vi.fn(),
-  initTelemetry: vi.fn(),
-  shutdownTelemetry: vi.fn(),
-}));
-
 async function loadServiceModule() {
   return import('./service');
 }

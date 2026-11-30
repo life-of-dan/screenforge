@@ -16,7 +16,6 @@ import {
   runPreloadTasks,
   showSystemWarning,
 } from './modules/app/service';
-import { initTelemetry, shutdownTelemetry, trackEvent } from './lib/telemetry';
 import { registerWindowChannels } from './modules/app/window-controller';
 import { resetToolbarMousePassthrough, resetToolbarShapeState } from './modules/app/toolbar-mouse';
 import { registerLibraryChannels } from './modules/library/channel';
@@ -90,7 +89,7 @@ import { initAppTray, destroyAppTray, setAppTrayRecordingState } from './modules
 import { registerDirectorChannels } from './modules/director/channel';
 import { registerShareChannels } from './modules/share/channel';
 import { registerFeatureChannels } from './modules/features/channel';
-import { getFeatureFlags, initFeatureFlags } from './modules/features/service';
+import { getFeatureFlags } from './modules/features/service';
 import { resolveUpdateChannel } from './modules/updater/release-channel';
 import { initDirectorAccount } from './modules/director/service';
 import { APP_LINK_SCHEME, findAppLinkInArgv, parseAppLink } from './modules/director/app-link';
@@ -99,12 +98,11 @@ import { getOnboardingLaunch } from './modules/onboarding/service';
 import { runOnboardingWindow } from './modules/onboarding/window';
 import type { OnboardingOutcome } from '../src/lib/onboarding/flow';
 
-// Before telemetry or anything else writes to userData: tells a fresh
+// Before anything else writes to userData: tells a fresh
 // install apart from an update for the What's new dialog.
 recordInstallStateAtLaunch();
 log.initialize();
 log.info('[app] logger initialized', { logFilePath: getLogFilePath() });
-initTelemetry({ enabled: getSettingsSync().telemetryEnabled });
 
 process.on('uncaughtException', (error) => {
   log.error('[app] uncaught exception', error);
@@ -494,8 +492,6 @@ app.on('ready', async () => {
     return;
   }
   registerProtocols([APP_ORIGIN]);
-  // The cached answer before any window asks; PostHog's follows.
-  await initFeatureFlags().catch(() => undefined);
 
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
     cb(isAllowedRendererPermission(permission)),
@@ -622,7 +618,7 @@ app.on('ready', async () => {
       },
     },
     // Defined below with the capture shortcuts; called only once the app is running.
-    { takeArea: () => takeScreenshot('menu') },
+    { takeArea: () => takeScreenshot() },
   );
   registerCaptureShortcutChannels();
   registerWindowChannels({
@@ -670,8 +666,6 @@ app.on('ready', async () => {
 
   splashWindow.close();
   splashWindow = null;
-
-  trackEvent('app_launched', { is_packaged: app.isPackaged });
 
   // First run (or back from the quit and reopen Screen Recording needs): onboarding
   // before the editor. It asks for screen recording and accessibility itself.
@@ -722,7 +716,7 @@ app.on('ready', async () => {
   if (onboardingOutcome === 'record') {
     openToolbar();
   }
-  const takeScreenshot = (trigger: 'shortcut' | 'menu' | 'toolbar' = 'shortcut') => {
+  const takeScreenshot = () => {
     const deps = {
       getMainWindow: () => mainWindow,
       getToolbarWindow: () => toolbarWindow,
@@ -734,29 +728,21 @@ app.on('ready', async () => {
       warn: showSystemWarning,
     };
     // Wayland: pick the screen in the share dialog first, then draw the area on a still of it.
-    const taken =
-      process.platform === 'linux' && isWaylandSession()
-        ? takePickedAreaScreenshot({
-            ...deps,
-            selectAreaOnStill: (still) => openAreaSelectorOnStill(PRELOAD_PATH, loadURL, still),
-          })
-        : takeAreaScreenshot({
-            ...deps,
-            selectArea: () =>
-              selectAreaOnPickedDisplay({
-                displayCount: () => screen.getAllDisplays().length,
-                pickDisplay: () => openDisplayPicker(PRELOAD_PATH, loadURL, 'area'),
-                selectArea: (displayId) =>
-                  openAreaSelector(PRELOAD_PATH, loadURL, 'screenshot', displayId),
-              }),
-          });
-    void taken.then((result) => {
-      if (result === 'taken') {
-        trackEvent('screenshot_taken', { kind: 'area', trigger });
-      } else if (result === 'failed') {
-        trackEvent('screenshot_failed', { source: 'area', trigger });
-      }
-    });
+    void (process.platform === 'linux' && isWaylandSession()
+      ? takePickedAreaScreenshot({
+          ...deps,
+          selectAreaOnStill: (still) => openAreaSelectorOnStill(PRELOAD_PATH, loadURL, still),
+        })
+      : takeAreaScreenshot({
+          ...deps,
+          selectArea: () =>
+            selectAreaOnPickedDisplay({
+              displayCount: () => screen.getAllDisplays().length,
+              pickDisplay: () => openDisplayPicker(PRELOAD_PATH, loadURL, 'area'),
+              selectArea: (displayId) =>
+                openAreaSelector(PRELOAD_PATH, loadURL, 'screenshot', displayId),
+            }),
+        }));
   };
   const captureShortcuts = registerCaptureShortcuts(
     {
@@ -850,13 +836,9 @@ app.on('before-quit', (event) => {
     return;
   }
   event.preventDefault();
-  shutdownTelemetry()
-    .catch((err) => log.warn('[app] telemetry shutdown error:', err))
-    .finally(() => {
-      unregisterCaptureShortcuts();
-      destroyAppTray();
-      app.exit(0);
-    });
+  unregisterCaptureShortcuts();
+  destroyAppTray();
+  app.exit(0);
 });
 
 app.on('render-process-gone', (_event, webContents, details) => {

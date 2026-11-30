@@ -28,7 +28,6 @@ import {
 import { getFFmpegPath } from '../ffmpeg/index';
 import { runFFmpeg } from '../ffmpeg/runner';
 import log from '../../lib/logger';
-import { trackMemorySnapshot } from '../../lib/telemetry';
 import { shouldUseNativeCapture } from '../../lib/macos-native-capture';
 import {
   getLinuxCaptureBackend,
@@ -1968,8 +1967,6 @@ export async function stopRecording(rendererCapture?: {
   // Free the raw event arrays — data is now in the normalized return value.
   cursorEvents = [];
   recordingBoundsTimeline = [];
-
-  trackMemorySnapshot('after_recording');
 
   return {
     events,

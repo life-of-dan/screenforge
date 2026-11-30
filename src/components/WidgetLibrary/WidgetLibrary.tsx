@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
 import { OPENABLE_IMAGE_TYPES, captureFromImageFile } from 'src/lib/screenshot/open-image';
-import { trackEvent } from 'src/lib/analytics';
 import {
   onOpenSettings,
   takePendingSettings,
@@ -108,7 +107,6 @@ export const WidgetLibrary = () => {
       toast.error(t('openImageFailed'));
       return;
     }
-    trackEvent('screenshot_opened', { source: 'file' });
     openScreenshotEditor(capture);
   };
 
@@ -289,7 +287,6 @@ export const WidgetLibrary = () => {
                   size="icon"
                   onClick={() => {
                     setActive(RECORDINGS_ITEM.id);
-                    trackEvent('widget_opened', { widget: RECORDINGS_ITEM.id });
                   }}
                   className={`flex items-center justify-center size-9 rounded-md transition-colors cursor-pointer ${
                     active === RECORDINGS_ITEM.id
@@ -313,7 +310,6 @@ export const WidgetLibrary = () => {
                     size="icon"
                     onClick={() => {
                       setActive(id);
-                      trackEvent('widget_opened', { widget: id });
                     }}
                     className={`flex items-center justify-center size-9 rounded-md transition-colors cursor-pointer ${
                       active === id ? 'bg-secondary text-sf-primary' : 'text-sf-secondary '
@@ -355,7 +351,6 @@ export const WidgetLibrary = () => {
                   aria-label={t('kofiSupport')}
                   className="flex size-9 items-center justify-center rounded-md text-sf-secondary transition-colors hover:bg-secondary hover:text-primary"
                   onClick={() => {
-                    trackEvent('kofi_clicked', { source: 'sidebar' });
                     window.screenforge.openExternalUrl(KOFI_URL);
                   }}
                 >
@@ -446,11 +441,7 @@ export const WidgetLibrary = () => {
       >
         <span />
       </ConfirmModal>
-      <FeedbackModal
-        open={feedbackOpen}
-        activeWidget={active}
-        onClose={() => setFeedbackOpen(false)}
-      />
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <SettingsModal
         open={settingsOpen}

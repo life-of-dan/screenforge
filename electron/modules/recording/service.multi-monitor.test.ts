@@ -95,10 +95,6 @@ vi.mock('../../lib/logger', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('../../lib/telemetry', () => ({
-  trackMemorySnapshot: vi.fn(),
-}));
-
 vi.mock('../../lib/macos-native-capture', () => ({
   shouldUseMacNativeCapture: vi.fn(() => false),
   shouldUseNativeCapture: vi.fn(() => false),

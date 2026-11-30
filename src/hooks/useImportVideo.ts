@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store';
 import { useProjectPersistence } from '../components/ProjectPersistenceProvider';
-import { trackEvent } from '../lib/analytics';
 import { getAppendPlacement } from '../lib/recording/appendPlacement';
 
 export const useImportVideo = () => {
@@ -43,7 +42,6 @@ export const useImportVideo = () => {
       incrementRecordingCount();
       setActiveWidget('frame');
       beginNewRecording();
-      trackEvent('video_imported', { source: 'new_project' });
     } catch {
       // dialog cancelled or probe failed — silent
     } finally {
@@ -114,7 +112,6 @@ export const useImportVideo = () => {
         };
 
         appendRecordingSession(mergedResult, [...mediaSegments, newSegment]);
-        trackEvent('video_imported', { source: 'insert_clip' });
       } catch {
         // silent on cancel or concat failure
       } finally {

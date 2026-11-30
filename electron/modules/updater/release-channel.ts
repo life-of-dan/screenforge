@@ -2,7 +2,7 @@
  * Update channels. Every release lands on the beta feed first and reaches
  * everyone once it is promoted to the release (stable) feed, so an install
  * reads the beta feed only when someone chose that: the user ("Get early
- * updates") or us (the beta-updates PostHog flag).
+ * updates") or a feature flag (SCREENFORGE_FEATURE_BETA_UPDATES).
  */
 export type UpdateChannel = 'stable' | 'beta';
 
@@ -11,7 +11,7 @@ type ChannelInputs = {
   override?: string;
   /** The "Get early updates" setting. */
   earlyUpdates: boolean;
-  /** The beta-updates PostHog flag for this install. */
+  /** The beta-updates flag for this install. */
   betaFlag: boolean;
 };
 

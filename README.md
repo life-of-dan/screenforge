@@ -96,7 +96,7 @@ All builds are also on the [GitHub releases page](https://github.com/screenforge
 
 ### Also
 - Available in English, German, Spanish, French, Japanese, Korean and Portuguese
-- Optional, anonymous usage analytics and error reporting (PostHog), off in development builds and in forks, no account required
+- No telemetry: no analytics, no error reporting, no identifiers. Feedback opens a GitHub issue for you to review and post
 
 Ideas on the roadmap live in [`FEATURES.md`](./FEATURES.md).
 
@@ -149,7 +149,7 @@ macOS uses the FFmpeg build committed in `native/bin/ffmpeg/darwin-arm64/`. Linu
 | `bun run make` | Build installers for your platform |
 | `bun run make:arch` | Build a pacman package (Arch Linux, x64) |
 
-Builds from forks ship with telemetry and auto-update turned off.
+Builds from forks ship with auto-update turned off.
 
 ### Arch Linux
 

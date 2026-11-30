@@ -1,16 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { identifyUser, trackEvent } from 'src/lib/analytics';
-import { SUPPORTED_LANGUAGES, type UserProfile } from 'src/lib/userProfile';
-import {
-  IconDownload,
-  IconGlobe,
-  IconLink,
-  IconShield,
-  IconUserAccount,
-  IconX,
-} from 'src/lib/icons';
+import { SUPPORTED_LANGUAGES } from 'src/lib/userProfile';
+import { IconDownload, IconGlobe, IconLink, IconX } from 'src/lib/icons';
 import type { SettingsSection } from 'src/lib/settingsNavigation';
 import { DirectorInfoTip } from '../../Director/DirectorInfoTip';
 import { DirectorAccountPanel } from './DirectorAccountPanel';
@@ -24,7 +16,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
   Select,
   SelectContent,
   SelectItem,
@@ -48,22 +39,14 @@ type Props = {
 
 export const SettingsModal = ({ open, section, onClose }: Props) => {
   const { t } = useTranslation('settings');
-  const [activeSection, setActiveSection] = useState<SettingsSection>('profile');
+  const [activeSection, setActiveSection] = useState<SettingsSection>('language');
 
   const sectionMeta: Record<SettingsSection, { title: string; description: string }> = {
-    profile: { title: t('profile_title'), description: t('profile_description') },
     language: { title: t('language_title'), description: t('language_description') },
     director: { title: t('director_title'), description: t('director_description') },
-    privacy: { title: t('privacy_title'), description: t('privacy_description') },
     updates: { title: t('updates_title'), description: t('updates_description') },
   };
 
-  const emptyProfile: UserProfile = { name: '', email: '' };
-
-  // Profile state
-  const [profile, setProfile] = useState<UserProfile>(emptyProfile);
-  const [savedProfile, setSavedProfile] = useState<UserProfile>(emptyProfile);
-  const [emailError, setEmailError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Language state — seed from i18n (already applied from saved settings on mount)
@@ -71,15 +54,10 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
   const [currentLang, setCurrentLang] = useState<string>(initialLang);
   const [savedLang, setSavedLang] = useState<string>(initialLang);
 
-  // Privacy state
-  const [telemetryEnabled, setTelemetryEnabled] = useState(true);
-  const [savedTelemetryEnabled, setSavedTelemetryEnabled] = useState(true);
-
   // Updates state
   const [earlyUpdates, setEarlyUpdates] = useState(false);
   const [savedEarlyUpdates, setSavedEarlyUpdates] = useState(false);
 
-  const hasOpenedRef = useRef(false);
   const { directorSharing } = useFeatureFlags();
 
   useEffect(() => {
@@ -91,43 +69,28 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
   // Account is hidden while the director-sharing flag is off.
   useEffect(() => {
     if (!directorSharing && activeSection === 'director') {
-      setActiveSection('profile');
+      setActiveSection('language');
     }
   }, [directorSharing, activeSection]);
 
   // Load persisted settings from main process when modal opens
   useEffect(() => {
     if (!open) {
-      if (hasOpenedRef.current) {
-        trackEvent('settings_closed');
-      }
       return;
     }
-    hasOpenedRef.current = true;
-    trackEvent('settings_opened');
     window.screenforge.getSettings().then((s) => {
-      setProfile(s.profile);
-      setSavedProfile(s.profile);
       const lang = s.language.split('-')[0];
       setCurrentLang(lang);
       setSavedLang(lang);
-      setTelemetryEnabled(s.telemetryEnabled);
-      setSavedTelemetryEnabled(s.telemetryEnabled);
       setEarlyUpdates(s.earlyUpdates === true);
       setSavedEarlyUpdates(s.earlyUpdates === true);
     });
   }, [open]);
 
-  const profileDirty =
-    profile.name.trim() !== savedProfile.name.trim() ||
-    profile.email.trim() !== savedProfile.email.trim();
   const langDirty = currentLang !== savedLang;
-  const telemetryDirty = telemetryEnabled !== savedTelemetryEnabled;
   const earlyUpdatesDirty = earlyUpdates !== savedEarlyUpdates;
   const isDirty = {
-    profile: profileDirty,
     language: langDirty,
-    privacy: telemetryDirty,
     updates: earlyUpdatesDirty,
     // Account has no Save: signing in and out apply at once.
     director: false,
@@ -138,21 +101,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
   };
 
   const handleSave = async () => {
-    if (activeSection === 'privacy') {
-      setIsSaving(true);
-      try {
-        await Promise.all([
-          window.screenforge.saveSettings({ telemetryEnabled }),
-          new Promise((r) => setTimeout(r, 500)),
-        ]);
-        setSavedTelemetryEnabled(telemetryEnabled);
-        toast.success(t('saved'));
-      } finally {
-        setIsSaving(false);
-      }
-      return;
-    }
-
     if (activeSection === 'updates') {
       setIsSaving(true);
       try {
@@ -161,7 +109,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
           new Promise((r) => setTimeout(r, 500)),
         ]);
         setSavedEarlyUpdates(earlyUpdates);
-        trackEvent('settings_early_updates_changed', { enabled: earlyUpdates });
         toast.success(t('saved'));
         // The new feed applies at the next check: run it now.
         void window.screenforge.checkForUpdatesNow().catch(() => undefined);
@@ -180,37 +127,11 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
         ]);
         void i18n.changeLanguage(currentLang);
         setSavedLang(currentLang);
-        trackEvent('settings_language_changed', { language: currentLang });
         toast.success(t('saved'));
       } finally {
         setIsSaving(false);
       }
       return;
-    }
-
-    const trimmed = { name: profile.name.trim(), email: profile.email.trim() };
-
-    if (trimmed.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed.email)) {
-      setEmailError(t('emailAddress_invalid'));
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      await Promise.all([
-        window.screenforge.saveSettings({ profile: trimmed }),
-        new Promise((r) => setTimeout(r, 500)),
-      ]);
-      identifyUser(trimmed);
-      trackEvent('settings_profile_saved', {
-        has_name: !!trimmed.name,
-        has_email: !!trimmed.email,
-      });
-
-      setSavedProfile(trimmed);
-      toast.success(t('saved'));
-    } finally {
-      setIsSaving(false);
     }
   };
 
@@ -232,12 +153,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
           <div className="flex w-[160px] shrink-0 flex-col border-r border-sf-border px-2 py-4">
             <p className="mb-3 px-2 text-sm font-semibold text-sf-primary">{t('sidebarTitle')}</p>
             <TabsList>
-              <TabsTrigger value="profile">
-                <span data-tab-icon="">
-                  <IconUserAccount size={15} />
-                </span>
-                {t('tabs_profile')}
-              </TabsTrigger>
               <TabsTrigger value="language">
                 <span data-tab-icon="">
                   <IconGlobe size={15} />
@@ -252,12 +167,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
                   {t('tabs_director')}
                 </TabsTrigger>
               )}
-              <TabsTrigger value="privacy">
-                <span data-tab-icon="">
-                  <IconShield size={15} />
-                </span>
-                {t('tabs_privacy')}
-              </TabsTrigger>
               <TabsTrigger value="updates">
                 <span data-tab-icon="">
                   <IconDownload size={15} />
@@ -288,35 +197,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
               </div>
             </DialogHeader>
 
-            <TabsContent value="profile" className="flex-1 overflow-y-auto px-5 py-5">
-              <div className="grid gap-4">
-                <Input
-                  id="settings-name"
-                  label={t('displayName')}
-                  value={profile.name}
-                  placeholder={t('displayName_placeholder')}
-                  className="h-9 bg-input/30"
-                  labelProps={{ className: 'text-sm font-medium text-sf-primary' }}
-                  onChange={(e) => setProfile((p) => ({ ...p, name: e.target.value }))}
-                />
-                <Input
-                  id="settings-email"
-                  type="email"
-                  label={t('emailAddress')}
-                  value={profile.email}
-                  placeholder={t('emailAddress_placeholder')}
-                  className="h-9 bg-input/30"
-                  labelProps={{ className: 'text-sm font-medium text-sf-primary' }}
-                  error={Boolean(emailError)}
-                  errorText={emailError}
-                  onChange={(e) => {
-                    setEmailError('');
-                    setProfile((p) => ({ ...p, email: e.target.value }));
-                  }}
-                />
-              </div>
-            </TabsContent>
-
             <TabsContent value="language" className="flex-1 overflow-y-auto px-5 py-5">
               <div className="grid gap-2">
                 <label htmlFor="settings-language" className="text-sm font-medium text-sf-primary">
@@ -342,32 +222,6 @@ export const SettingsModal = ({ open, section, onClose }: Props) => {
 
             <TabsContent value="director" className="flex-1 overflow-y-auto px-5 py-5">
               {directorSharing && activeSection === 'director' && <DirectorAccountPanel />}
-            </TabsContent>
-
-            <TabsContent value="privacy" className="flex-1 overflow-y-auto px-5 py-5">
-              <label
-                htmlFor="settings-telemetry"
-                className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-sf-border/50 bg-[#111116] px-3 py-2.5 transition-colors hover:border-sf-border-lt hover:bg-[#15151b]"
-              >
-                <div className="grid gap-0.5">
-                  <span className="text-sm font-medium leading-none text-sf-primary">
-                    {t('shareUsageData_label')}
-                  </span>
-                  <span className="text-xs leading-4 text-sf-muted">
-                    {t('shareUsageData_desc')}
-                  </span>
-                </div>
-                <Switch
-                  id="settings-telemetry"
-                  size="xs"
-                  checked={telemetryEnabled}
-                  disabled={isSaving}
-                  onCheckedChange={setTelemetryEnabled}
-                  className="shrink-0"
-                >
-                  <SwitchThumb />
-                </Switch>
-              </label>
             </TabsContent>
 
             <TabsContent value="updates" className="flex-1 overflow-y-auto px-5 py-5">

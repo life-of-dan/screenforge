@@ -70,7 +70,6 @@ import {
   WINDOW_BAR_PLACEHOLDER_TEXT,
   pageTitleFromWindowTitle,
 } from 'src/lib/recording/captureSource';
-import { trackEvent } from 'src/lib/analytics';
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
@@ -1120,13 +1119,6 @@ export const ScreenshotEditor = ({ capture, onClose }: Props) => {
     return canvasToPng(canvas);
   };
 
-  const exportProps = () => ({
-    kind: capture.kind,
-    framed: style.frameEnabled,
-    look: studioOn ? studio.lookId : null,
-    annotations: annotations.shapes.length,
-  });
-
   // Mid-gesture, the preview shows a shape the annotations don't hold yet:
   // exporting then could leave out a blur the user can already see.
   const canExport = !!image && !busy && !drag;
@@ -1142,7 +1134,6 @@ export const ScreenshotEditor = ({ capture, onClose }: Props) => {
         throw new Error('Nothing to render');
       }
       await window.screenforge.copyScreenshotToClipboard(png);
-      trackEvent('screenshot_copied', exportProps());
       toast.success(t('copied'));
     } catch {
       toast.error(t('copyFailed'));
@@ -1162,7 +1153,6 @@ export const ScreenshotEditor = ({ capture, onClose }: Props) => {
         throw new Error('Nothing to render');
       }
       const filePath = await window.screenforge.saveScreenshot(png);
-      trackEvent('screenshot_saved', exportProps());
       toast.success(t('saved'), {
         action: {
           label: tCommon('showInFinder'),

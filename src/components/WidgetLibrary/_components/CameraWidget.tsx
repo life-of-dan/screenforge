@@ -1,7 +1,6 @@
 import { useCallback } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import { trackEvent } from 'src/lib/analytics';
 import { useShallow } from 'zustand/react/shallow';
 import { Slider, ToggleGroup, ToggleGroupItem } from '../../../lib/ui';
 import { useStore } from '../../../store';
@@ -172,9 +171,6 @@ export const CameraWidget = () => {
   const hasCameraTrack = Boolean(recordingResult?.cameraPath);
   const activeLayout: CameraLayoutPreset = activeClip?.layout ?? 'pip';
 
-  const trackCamera = (property: string, value: unknown) =>
-    trackEvent('widget_config_changed', { widget: 'camera', property, value });
-
   const updateCamera = useCallback(
     (label: string, patch: Partial<typeof camera>) => {
       commitEdit(label, (state) => ({
@@ -200,7 +196,6 @@ export const CameraWidget = () => {
         cameraClips: state.cameraClips.map((c) => (c.id === activeClip.id ? { ...c, layout } : c)),
         ...(layout !== 'pip' ? { frame: { ...state.frame, aspectRatioId: '16:9' } } : {}),
       }));
-      trackCamera('layout', layout);
     },
     [activeClip, commitEdit],
   );
@@ -236,8 +231,6 @@ export const CameraWidget = () => {
           enabled={camera.enabled}
           onToggle={(checked) => {
             updateCamera(checked ? 'Show camera' : 'Hide camera', { enabled: checked });
-            trackEvent('camera_toggled', { enabled: checked });
-            trackCamera('enabled', checked);
           }}
         >
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">
@@ -300,7 +293,6 @@ export const CameraWidget = () => {
                         updateCamera('Change camera shape', {
                           shape: value as typeof camera.shape,
                         });
-                        trackCamera('shape', value);
                       }}
                       className="w-full"
                     >
@@ -331,7 +323,6 @@ export const CameraWidget = () => {
                     return;
                   }
                   updateCamera('Toggle camera mirror', { mirror: value === 'on' });
-                  trackCamera('mirror', value === 'on');
                 }}
                 className="w-full"
               >
@@ -373,9 +364,8 @@ export const CameraWidget = () => {
                       onValueChange={([value]) =>
                         updateCamera('Adjust camera zoom response', { zoomResponse: value / 100 })
                       }
-                      onValueCommit={([value]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('camera-zoom-response');
-                        trackCamera('zoom_response_percent', value);
                       }}
                     />
                     <Slider
@@ -391,9 +381,8 @@ export const CameraWidget = () => {
                       onValueChange={([value]) =>
                         updateCamera('Adjust camera zoom radius', { zoomRadiusScale: value / 100 })
                       }
-                      onValueCommit={([value]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('camera-zoom-radius');
-                        trackCamera('zoom_radius_scale_pct', value);
                       }}
                     />
                   </div>
@@ -430,9 +419,8 @@ export const CameraWidget = () => {
                       onValueChange={([value]) =>
                         updateCamera('Adjust camera roundness', { roundness: value / 100 })
                       }
-                      onValueCommit={([value]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('camera-roundness');
-                        trackCamera('roundness_percent', value);
                       }}
                     />
                   </div>
@@ -470,9 +458,8 @@ export const CameraWidget = () => {
                         onValueChange={([value]) =>
                           updateCamera('Adjust panel radius', { fixedRadius: value })
                         }
-                        onValueCommit={([value]) => {
+                        onValueCommit={() => {
                           endHistoryGroup('camera-fixed-radius');
-                          trackCamera('fixed_radius_px', value);
                         }}
                       />
                       <Slider
@@ -488,9 +475,8 @@ export const CameraWidget = () => {
                         onValueChange={([value]) =>
                           updateCamera('Adjust panel padding', { fixedPadding: value })
                         }
-                        onValueCommit={([value]) => {
+                        onValueCommit={() => {
                           endHistoryGroup('camera-fixed-padding');
-                          trackCamera('fixed_padding_px', value);
                         }}
                       />
                     </div>
@@ -528,9 +514,8 @@ export const CameraWidget = () => {
                       onValueChange={([value]) =>
                         updateCamera('Adjust camera zoom response', { zoomResponse: value / 100 })
                       }
-                      onValueCommit={([value]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('camera-zoom-response');
-                        trackCamera('zoom_response_percent', value);
                       }}
                     />
                     <Slider
@@ -546,9 +531,8 @@ export const CameraWidget = () => {
                       onValueChange={([value]) =>
                         updateCamera('Adjust zoom radius', { zoomRadiusScale: value / 100 })
                       }
-                      onValueCommit={([value]) => {
+                      onValueCommit={() => {
                         endHistoryGroup('camera-zoom-radius');
-                        trackCamera('zoom_radius_scale_pct', value);
                       }}
                     />
                   </div>
@@ -573,9 +557,8 @@ export const CameraWidget = () => {
                   onValueChange={([value]) =>
                     updateCamera('Adjust camera shadow blur', { shadow: { blur: value } })
                   }
-                  onValueCommit={([value]) => {
+                  onValueCommit={() => {
                     endHistoryGroup('camera-shadow-blur');
-                    trackCamera('shadow_blur_px', value);
                   }}
                 />
                 <Slider
@@ -593,9 +576,8 @@ export const CameraWidget = () => {
                       shadow: { opacity: value / 100 },
                     })
                   }
-                  onValueCommit={([value]) => {
+                  onValueCommit={() => {
                     endHistoryGroup('camera-shadow-opacity');
-                    trackCamera('shadow_opacity_percent', value);
                   }}
                 />
               </div>

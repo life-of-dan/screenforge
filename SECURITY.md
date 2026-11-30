@@ -30,7 +30,7 @@ Screenforge.
 
 ## Leaked credentials
 
-No credentials belong in this repository. Signing keys, telemetry keys
+No credentials belong in this repository. Signing keys
 and release-upload tokens live only in the upstream repository's GitHub
 Actions secrets. If you spot one in the code or history, report it
 privately as above so it can be revoked.

@@ -1,13 +1,8 @@
 import { app } from 'electron';
 import { CH } from '../../channels';
 import { handleChannel, listenChannel } from '../../lib/ipc-main';
-import type { FeedbackSubmission, SerializedError } from '../../../src/types/index';
 import {
-  captureException,
   getAppVersion,
-  getAnonymousId,
-  identifyUser,
-  submitFeedback,
   getDiagnosticLogFilePath,
   readDiagnosticLog,
   prepareRecordingStartPermissions,
@@ -20,7 +15,6 @@ import {
   relaunchApp,
   requestMediaAccess,
   showSystemWarning,
-  trackAnalyticsEvent,
   writeDiagnosticLog,
   saveScreenshot,
   saveMusic,
@@ -62,22 +56,6 @@ export function registerAppChannels(): void {
   );
   listenChannel<[Parameters<typeof focusWindow>[0]]>(CH.app.FOCUS_WINDOW, (target) => {
     void focusWindow(target);
-  });
-  listenChannel<[string, Record<string, unknown>?]>(CH.app.TRACK_EVENT, (event, properties) => {
-    trackAnalyticsEvent(event, properties);
-  });
-  handleChannel<[], string | null>(CH.app.GET_ANONYMOUS_ID, () => getAnonymousId());
-  listenChannel<[{ name?: string; email?: string }]>(CH.app.IDENTIFY_USER, ({ name, email }) => {
-    identifyUser(name, email);
-  });
-  listenChannel<[SerializedError, Record<string, unknown>?]>(
-    CH.app.CAPTURE_EXCEPTION,
-    (error, properties) => {
-      captureException(error, properties);
-    },
-  );
-  listenChannel<[FeedbackSubmission]>(CH.app.SUBMIT_FEEDBACK, (feedback) => {
-    submitFeedback(feedback);
   });
   handleChannel<[Uint8Array], string>(CH.app.SAVE_SCREENSHOT, (png) => saveScreenshot(png));
   handleChannel<[string, string], { filePath: string; duration: number }>(
