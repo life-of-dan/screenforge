@@ -27,15 +27,17 @@ add analytics, error reporting, identifiers or remote flags.
 ## Safety: never try compositor code on the live session
 
 Code that speaks Wayland protocols (capture, toplevel export, layer-shell, virtual input) runs only
-under `scripts/hypr-sandbox.sh`, a throwaway Hyprland that cannot reach the session. A probe of
-`ext_image_copy_capture` **pointer cursor sessions** crashed a live Hyprland 0.57.2 and took every
-open app with it; the same requests pass in the sandbox, so passing there is not proof. Never ask
-Hyprland for a pointer cursor session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`)
-is fine.
+under `scripts/hypr-sandbox.sh`, a throwaway Hyprland that cannot reach the session. On 2026-11-30 a
+probe crashed the live one and took every open app with it: it asked for `ext_image_copy_capture`
+pointer cursor sessions with a pointer from a **plugin's** `wl_seat`. A session can have several
+seats (the Cua plugin adds `Cua-Agent` and `Cua-Agent-2`), so use only the seat named `Hyprland`,
+never the last one seen. Passing in the sandbox is not proof: it has no plugins. Ask the user before
+any capture test on the live session. Reading Hyprland's IPC socket (`hyprctl -j`, `crates/hypr`) is
+fine.
 
 ## Architecture
 
-Screenforge is moving from Electron to Rust. `docs/RUST_MIGRATION.md` has the plan, the measurements
+Screenforge is moving from Electron to Rust. `refactor.md` has the plan, the measurements
 behind it and what is done. Until the Rust app is complete **Electron still runs the app**, so both
 halves below are live.
 

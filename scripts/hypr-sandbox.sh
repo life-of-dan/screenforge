@@ -4,9 +4,8 @@
 #   scripts/hypr-sandbox.sh cargo run -p screenforge-capture --example list
 #
 # Code that speaks Wayland protocols must be tried here first: a compositor bug it hits ends the
-# whole session, with every open app. Passing here is not proof: a real seat has more devices and
-# plugins. Never ask Hyprland for a pointer cursor session (ext-image-copy-capture): one crashed
-# 0.57.2 on a real seat, and the same requests pass here.
+# whole session, with every open app. Passing here is not proof: a real session has plugins. One
+# adds seats of its own, and Hyprland 0.57.2 crashes when handed a pointer from one of those.
 #
 # The sandbox has no display socket, DRM card, seat, input device, terminal, D-Bus or home folder
 # from outside: only a GPU render node, the system's files and this checkout, all read-only.
@@ -93,4 +92,5 @@ bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind "$ROOT" "$ROOT" --chdir "$ROOT" \
   --setenv HOME /home/sandbox --setenv XDG_RUNTIME_DIR /home/sandbox/run \
   --setenv PATH /usr/bin --setenv LANG C.UTF-8 \
+  --setenv HYPRLAND_NO_SD_VARS 1 --setenv HYPRLAND_NO_SD_NOTIFY 1 --setenv HYPRLAND_NO_CRASHREPORTER 1 \
   /home/sandbox/inside.sh "$@"

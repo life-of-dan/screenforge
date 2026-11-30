@@ -41,7 +41,8 @@ one is 7.1; linking would tie a build to one of them.
 **Screens are captured with `zwlr_screencopy`.** It made 300 of 300 copies in the sandbox at the
 display's full rate.
 
-**The pointer comes from Hyprland's IPC, never from a cursor session.** See the crash below.
+**The pointer comes from Hyprland's IPC.** A cursor session would push moves instead of being asked,
+but it is what the crash below came through, and asking 240 times a second costs little.
 
 **The renderer is ported, not shared.** Preview and export should end up as one implementation that
 also works without a window, so the MCP server can show Claude a frame. Until an effect is ported an
@@ -51,17 +52,18 @@ export that needs it must fail and say so, never leave it out.
 
 ## The crash on 2026-11-30
 
-A probe run on a live session asked for `ext_image_copy_capture` pointer cursor sessions. Hyprland
-0.57.2 crashed in `Screenshare::CCursorshareSession` (called from `newCursorSession`), and its
+A probe run on a live session crashed Hyprland 0.57.2 in `Screenshare::CCursorshareSession`. Its
 watchdog brought it back in safe mode, where start-up commands do not run, so the shell and the
 portals stayed down.
 
-The core dump shows that request was the trigger. Why it was fatal is not known: the same requests,
-in the same order, on three outputs, pass in the sandbox. The real session also had a plugin and
-virtual input devices coming and going.
+The cause: the Cua plugin adds two `wl_seat`s of its own, the probe kept the last seat it saw, and
+so it asked for pointer cursor sessions with the plugin's pointer, which Hyprland takes for its own.
+Reproduced in an isolated compositor with the plugin loaded: the same requests are fine with the
+seat named `Hyprland` and end the compositor with `Cua-Agent-2`. Without the plugin there is one
+seat, which is why a plain sandbox never showed it.
 
-What follows from it: compositor code runs under `scripts/hypr-sandbox.sh` first, that request is
-never made, and passing in the sandbox is not taken as proof.
+What follows from it: compositor code runs under `scripts/hypr-sandbox.sh` first, uses only the seat
+named `Hyprland`, and is tried on the live session only after asking.
 
 ## Threads
 

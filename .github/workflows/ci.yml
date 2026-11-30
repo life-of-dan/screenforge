@@ -74,7 +74,7 @@ jobs:
             esac
 
             case "${file}" in
-              docs/*|.github/*|.changeset/*|README.md|CHANGELOG.md|LICENSE|CLAUDE.md|.gitignore|bunfig.toml|.prettierignore|.prettierrc.json)
+              docs/*|.github/*|.changeset/*|README.md|refactor.md|CHANGELOG.md|LICENSE|CLAUDE.md|.gitignore|bunfig.toml|.prettierignore|.prettierrc.json)
                 ;;
               *)
                 needs_changeset=true
