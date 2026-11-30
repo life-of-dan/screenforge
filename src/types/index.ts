@@ -582,7 +582,9 @@ export interface NativeExportRequest {
   jobId: string;
   outputPath: string;
   settings: ExportSettings;
-  project: Omit<SavedProject, 'savedAt' | 'thumbnail'>;
+  project: Omit<SavedProject, 'savedAt' | 'thumbnail' | 'cursor'> & {
+    cursor: ProjectCursorSettings & { enabled: boolean };
+  };
 }
 
 export interface ExportWorkspace {

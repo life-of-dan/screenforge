@@ -68,7 +68,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(|app| {
-            let state = Arc::new(State::open()?);
+            let state = Arc::new(State::open(windows::ui_font())?);
             state.log.info(&format!(
                 "[app] Screenforge {} started",
                 env!("CARGO_PKG_VERSION")

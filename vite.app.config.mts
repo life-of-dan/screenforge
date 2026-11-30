@@ -17,6 +17,7 @@ const bridgeFirst: Plugin = {
 };
 
 const ipc = path.resolve(__dirname, 'crates/app/bridge/ipc.ts');
+const pixi = path.resolve(__dirname, 'crates/app/bridge/pixi.ts');
 
 const standIns: Plugin = {
   name: 'screenforge-stand-ins',
@@ -26,7 +27,7 @@ const standIns: Plugin = {
       return ipc;
     }
     // Drawing without writing code as it runs, which the pages' security policy forbids.
-    return /\/codegen$/.test(source) ? this.resolve('pixi.js/unsafe-eval') : null;
+    return /\/codegen$/.test(source) ? pixi : null;
   },
 };
 

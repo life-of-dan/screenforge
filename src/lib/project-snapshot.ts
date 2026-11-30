@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import { normalizeZoomClips } from './effects/zoom/clip';
 import { normalizeMotionClips } from './animation/motionClips';
+import { MOTION_VERSION } from './animation/migrateTransitions';
 
 type CursorStateSource = Pick<
   AppStore,
@@ -158,18 +159,26 @@ export function createProjectSnapshotFromProject(project: SavedProject): Project
   };
 }
 
-/** The project as the Rust app exports it. Captions are drawn only when they are to be burned in. */
+/** The project as the Rust app exports it: what the editor shows, saved or not. */
 export function createNativeExportProject(
-  snapshot: ProjectSnapshot,
+  state: AppStore,
   burnCaptions: boolean,
-): NativeExportRequest['project'] {
-  const { recordingName, recordingResult, captions, ...rest } = snapshot;
+): NativeExportRequest['project'] | null {
+  const snapshot = createProjectSnapshotFromState(state);
+  if (!snapshot) {
+    return null;
+  }
+  const { recordingName, recordingResult, ...rest } = snapshot;
   return {
     ...rest,
     id: 'export',
     name: recordingName,
     result: recordingResult,
-    captions: { ...captions, captionsEnabled: captions.captionsEnabled && burnCaptions },
+    cursor: { ...snapshot.cursor, enabled: state.cursorEnabled },
+    captions: { ...snapshot.captions, captionsEnabled: burnCaptions },
+    // A hidden Motion lane exports without motion, matching the preview.
+    motionClips: state.hiddenLayers.motion ? [] : snapshot.motionClips,
+    motionVersion: MOTION_VERSION,
   };
 }
 

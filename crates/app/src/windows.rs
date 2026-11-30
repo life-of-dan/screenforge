@@ -42,6 +42,20 @@ fn is_own_page(url: &tauri::Url) -> bool {
     }
 }
 
+/// The desktop's font, as GTK has it. Only on the main thread.
+#[cfg(target_os = "linux")]
+pub fn ui_font() -> Option<String> {
+    use gtk::prelude::GtkSettingsExt;
+    let described = gtk::Settings::default()?.gtk_font_name()?;
+    let family = gtk::pango::FontDescription::from_string(&described).family()?;
+    Some(family.split(',').next()?.trim().to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ui_font() -> Option<String> {
+    None
+}
+
 pub fn raise(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();

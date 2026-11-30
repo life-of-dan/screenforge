@@ -8,7 +8,7 @@ import type {
 } from '../types';
 import { useStore } from '../store';
 import { prepareExportCapture } from '../lib/export/captureParams';
-import { createNativeExportProject, createProjectSnapshotFromState } from '../lib/project-snapshot';
+import { createNativeExportProject } from '../lib/project-snapshot';
 
 /**
  * With the chunked-export flag on, exports render through the chunk cache:
@@ -189,8 +189,11 @@ export function useVideoExport() {
     const renderNatively = async (
       renderProject: NonNullable<typeof window.screenforge.renderProject>,
     ): Promise<ExportResult> => {
-      const snapshot = createProjectSnapshotFromState(useStore.getState());
-      if (!snapshot) {
+      const project = createNativeExportProject(
+        useStore.getState(),
+        settings.burnCaptions === true,
+      );
+      if (!project) {
         throw new Error('No recording loaded');
       }
       setState({ ...INITIAL_STATE, status: 'encoding' });
@@ -198,7 +201,7 @@ export function useVideoExport() {
         jobId,
         outputPath,
         settings,
-        project: createNativeExportProject(snapshot, settings.burnCaptions === true),
+        project,
       });
       assertNotCancelled();
       return result;

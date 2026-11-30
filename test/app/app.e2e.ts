@@ -1,0 +1,258 @@
+// The Rust app, from the outside: started, clicked and looked at on a virtual display.
+// Run with scripts/test-app.sh, which builds it and gives it a display of its own.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Page } from './inspector';
+
+const [binary, work] = process.argv.slice(2);
+const data = path.join(work, 'data');
+const address = '127.0.0.1:9333';
+const recording = path.join(data, 'projects', 'assets', 'demo.mp4');
+const exported = path.join(work, 'exported.mp4');
+
+function run(command: string, args: string[]): string {
+  const done = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (done.status !== 0) {
+    throw new Error(`${command}: ${done.stderr}`);
+  }
+  return done.stdout;
+}
+
+function check(what: string, truth: boolean, found?: unknown): void {
+  if (!truth) {
+    throw new Error(`${what}${found === undefined ? '' : `, found ${JSON.stringify(found)}`}`);
+  }
+  console.log(`ok  ${what}`);
+}
+
+function prepare(): void {
+  fs.mkdirSync(path.dirname(recording), { recursive: true });
+  run('ffmpeg', [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x20c040:s=1280x720:r=30:d=6'],
+    ...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264'],
+    ...['-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', recording],
+  ]);
+  const project = {
+    id: 'demo',
+    name: 'Demo project',
+    savedAt: '2026-01-01T00:00:00.000Z',
+    thumbnail: '',
+    motionVersion: 1,
+    zoomClips: [],
+    mediaSegments: [
+      {
+        ...{ id: 'a', timelineStart: 0, timelineEnd: 6, sourceStart: 0, sourceEnd: 6 },
+        ...{ videoEnabled: true, audioEnabled: true },
+      },
+    ],
+    motionClips: [{ id: 'm', move: 'tiltIn', start: 0, end: 1, amount: 'default', feel: 'smooth' }],
+    result: {
+      filePath: recording,
+      hasEmbeddedAudio: true,
+      duration: 6,
+      startTime: 1000,
+      mouseData: [{ type: 'move', x: 640, y: 360, timestamp: 1000 }],
+      recordingArea: { x: 0, y: 0, width: 1280, height: 720 },
+    },
+  };
+  fs.writeFileSync(path.join(data, 'projects', 'demo.json'), JSON.stringify(project));
+  fs.writeFileSync(
+    path.join(data, 'settings.json'),
+    '{"language":"en","lastSeenVersion":"99.0.0"}',
+  );
+  fs.writeFileSync(path.join(work, 'secret.txt'), 'secret');
+
+  // An engine that hears the same thing every time, and a model of the right size for it.
+  const engine = path.join(work, 'engine');
+  const said = [
+    { event: 'ready', device: 'a pretend GPU' },
+    { event: 'progress', value: 0.5 },
+    {
+      event: 'segment',
+      start: 0,
+      end: 3,
+      tokens: [
+        { bytes: [...Buffer.from(' Hello')], end: 1 },
+        { bytes: [...Buffer.from(' there.')], end: 2 },
+      ],
+    },
+    { event: 'done', language: 'en' },
+  ];
+  const lines = said.map((event) => `echo '${JSON.stringify(event)}'`).join('\n');
+  fs.writeFileSync(engine, `#!/bin/sh\ncat > /dev/null\n${lines}\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(data, 'whisper-models'));
+  fs.truncateSync(
+    fs.openSync(path.join(data, 'whisper-models', 'ggml-base-q8_0.bin'), 'w'),
+    81768585,
+  );
+}
+
+function start(): ChildProcess {
+  return spawn(binary, [], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: {
+      ...process.env,
+      WEBKIT_INSPECTOR_HTTP_SERVER: address,
+      SCREENFORGE_DATA_DIR: data,
+      SCREENFORGE_CAPTIONS: path.join(work, 'engine'),
+    },
+  });
+}
+
+/** The color of the screen at a place, as drawn. */
+function pixel(x: number, y: number): [number, number, number] {
+  const shot = spawnSync('import', [
+    '-window',
+    'root',
+    '-crop',
+    `1x1+${x}+${y}`,
+    '-depth',
+    '8',
+    'rgb:-',
+  ]);
+  return [shot.stdout[0], shot.stdout[1], shot.stdout[2]];
+}
+
+const isGreen = ([r, g, b]: number[]) => g > 150 && r < 90 && b < 120;
+
+const clickText = (page: Page, text: string) =>
+  page.until(
+    `(() => { const found = [...document.querySelectorAll('*')].filter((element) =>
+        element.children.length === 0 && element.textContent.trim() === ${JSON.stringify(text)});
+      const last = found.map((element) => element.closest('button') ?? element).pop();
+      if (!last || last.disabled) { return false; } last.click(); return true; })()`,
+  );
+
+async function tryIt(page: Page): Promise<void> {
+  await page.until("document.body.innerText.includes('Demo project')");
+  check('the library lists the project', true);
+
+  const settings = await page.run<{ language: string }>(
+    "window.screenforge.saveSettings({ language: 'de' })",
+  );
+  check('settings are saved', settings.language === 'de', settings);
+  await page.run("window.screenforge.saveSettings({ language: 'en' })");
+
+  // ── Media ────────────────────────────────────────────────────────────────
+  const media = (file: string) =>
+    page.run<string>(
+      `fetch(window.screenforge.mediaBase + encodeURIComponent(${JSON.stringify(file)}))
+         .then((reply) => reply.status + ' ' + reply.headers.get('content-length'),
+               (error) => 'refused')`,
+    );
+  const size = fs.statSync(recording).size;
+  check('recordings are served', (await media(recording)) === `200 ${size}`);
+  const secret = await media(path.join(work, 'secret.txt'));
+  check('other files are not', secret === 'refused' || secret.startsWith('403'), secret);
+
+  // ── Preview ──────────────────────────────────────────────────────────────
+  await clickText(page, 'Demo project');
+  await page.until("document.querySelector('video')?.readyState >= 2");
+  await page.now(
+    "document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))",
+  );
+  const time = 'Number(/([\\d.]+)s \\/ 6\\.0s/.exec(document.body.innerText)?.[1] ?? 0)';
+  await page.until(`${time} >= 2`, 15);
+  check('the project plays', true);
+  const box = await page.now<number[]>(
+    `(() => { const box = document.querySelector('canvas').getBoundingClientRect();
+        return JSON.stringify([box.x + box.width / 2, box.y + box.height / 3]); })()`,
+  );
+  const [x, y] = JSON.parse(String(box)).map(Math.round);
+  const shown = pixel(x, y);
+  check('the preview shows the recording', isGreen(shown), shown);
+  await page.now(
+    "document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))",
+  );
+
+  // ── Captions ─────────────────────────────────────────────────────────────
+  await page.now(
+    `(() => { window.__heard = [];
+        window.screenforge.onTranscribeProgress((now) => window.__heard.push(now.stage)); })()`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const captions = await page.run<{ text: string; words: unknown[] }[]>(
+    `window.screenforge.transcribeAudio(${JSON.stringify(recording)}, 'base', 'en')`,
+  );
+  check(
+    'captions are made',
+    captions.length === 1 && captions[0].text === 'Hello there.',
+    captions,
+  );
+  const heard = await page.now<string>('window.__heard.join()');
+  check('their progress is told', heard.includes('transcribing'), heard);
+
+  // ── Export ───────────────────────────────────────────────────────────────
+  const request = JSON.stringify({
+    jobId: 'job',
+    outputPath: exported,
+    settings: {
+      ...{ quality: 'balanced', format: 'mp4', resolution: '720p', fps: 30 },
+      ...{ includeAudio: true, audioBitrateKbps: 128, burnCaptions: true },
+    },
+  });
+  const ask = (project: string) =>
+    page.run<{ outputPath: string }>(
+      `window.screenforge.getProjects().then(([project]) => window.screenforge.renderProject(
+         { ...${request}, project: ${project} }))`,
+      120,
+    );
+  const refused = await ask(
+    "{ ...project, textClips: [{ id: 't', start: 0, end: 1, content: 'x', x: 0, y: 0, width: 1 }] }",
+  ).then(
+    () => 'it was exported',
+    (error: Error) => error.message,
+  );
+  check('what cannot be drawn is refused by name', refused.includes('text'), refused);
+  const captioned = `{ ...project, captions: { captionsEnabled: true, segments: ${JSON.stringify(captions)} } }`;
+  const done = await ask(captioned);
+  check('the project is exported', done.outputPath === exported);
+  const probe = run('ffprobe', [
+    ...['-v', 'error', '-show_entries', 'stream=codec_type,width,height,nb_frames'],
+    ...['-of', 'csv=p=0', exported],
+  ]);
+  check(
+    'with its picture and sound',
+    /video,1280,720,180/.test(probe) && /audio/.test(probe),
+    probe,
+  );
+
+  // ── Saving ───────────────────────────────────────────────────────────────
+  const saved = await page.run<{ result: { filePath: string } }>(
+    `window.screenforge.getProjects().then(([project]) =>
+       window.screenforge.saveProject({ ...project, id: 'copy', name: 'A copy' }))`,
+  );
+  check('a project is saved with its own recording', fs.existsSync(saved.result.filePath));
+  await page.run("window.screenforge.deleteProject('copy')");
+  check('and deleted with it', !fs.existsSync(saved.result.filePath));
+  check('the first is untouched', fs.existsSync(recording));
+
+  const missing = await page.run<string>(
+    `window.screenforge.startRecording('screen:0', null).then(() => 'it started', (error) => error.message)`,
+  );
+  check('what is missing says so', missing === 'Recording is not in the Rust app yet', missing);
+}
+
+prepare();
+const app = start();
+let failed = false;
+try {
+  const page = await Page.open(address);
+  await tryIt(page);
+
+  const second = start();
+  const code = await new Promise((resolve) => {
+    second.once('exit', resolve);
+    setTimeout(() => resolve('still running'), 15_000);
+  });
+  second.kill();
+  check('a second start ends by itself', code === 0, code);
+  check('and leaves the first running', app.exitCode === null);
+} catch (error) {
+  failed = true;
+  console.error(`FAILED: ${(error as Error).message}`);
+  console.error(fs.readFileSync(path.join(data, 'logs', 'screenforge.log'), 'utf8'));
+}
+app.kill();
+process.exit(failed ? 1 : 0);

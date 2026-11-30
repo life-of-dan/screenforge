@@ -67,7 +67,8 @@ impl Settings {
 }
 
 pub fn render(context: &Context, call: &Call) -> Result<Value> {
-    let request: RenderRequest = call.get(0)?;
+    let mut request: RenderRequest = call.get(0)?;
+    use_font(&mut request.project, context.state.ui_font.as_deref());
     let options = request.settings.options(request.output_path)?;
     check(&request.project)?;
     let cancel = Arc::new(AtomicBool::new(false));
@@ -101,6 +102,17 @@ pub fn render(context: &Context, call: &Call) -> Result<Value> {
         report.took.as_secs_f64()
     ));
     Ok(json!({ "jobId": request.job_id, "outputPath": report.output }))
+}
+
+/// Names the font the pages mean by `system-ui`, which only the desktop's settings say.
+fn use_font(project: &mut Project, ui_font: Option<&str>) {
+    let captions = project.extra.get_mut("captions");
+    let family = captions.and_then(|captions| captions.get_mut("fontFamily"));
+    if let (Some(family), Some(ui_font)) = (family, ui_font)
+        && family == "system-ui"
+    {
+        *family = json!(ui_font);
+    }
 }
 
 pub fn cancel(context: &Context, call: &Call) -> Result<Value> {
@@ -245,6 +257,22 @@ mod tests {
         assert_eq!(options.quality, Quality::High);
         let error = settings("gif", "1080p").options("/a.gif".into());
         assert!(error.unwrap_err().to_string().starts_with("GIF exports"));
+    }
+
+    #[test]
+    fn the_desktops_font_is_named() {
+        let family = |wanted: &str, ui_font| {
+            let mut project: Project = serde_json::from_value(json!({
+                "id": "p", "name": "p", "result": { "filePath": "/a", "duration": 1.0 },
+                "captions": { "fontFamily": wanted }
+            }))
+            .unwrap();
+            use_font(&mut project, ui_font);
+            project.extra["captions"]["fontFamily"].clone()
+        };
+        assert_eq!(family("system-ui", Some("Inter")), "Inter");
+        assert_eq!(family("Georgia", Some("Inter")), "Georgia");
+        assert_eq!(family("system-ui", None), "system-ui");
     }
 
     #[test]

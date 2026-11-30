@@ -14,8 +14,12 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use percent_encoding::percent_decode_str;
 
-/// The pages' own origins.
-const ORIGINS: &[&str] = &["tauri://localhost", "http://127.0.0.1:5183"];
+/// The pages' own origins. The second is Vite's server, in development.
+const ORIGINS: &[&str] = if cfg!(feature = "bundled") {
+    &["tauri://localhost"]
+} else {
+    &["tauri://localhost", "http://127.0.0.1:5183"]
+};
 
 pub struct MediaServer {
     address: SocketAddr,

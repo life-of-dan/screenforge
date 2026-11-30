@@ -16,6 +16,8 @@ pub struct State {
     pub presets: Presets,
     pub log: Log,
     pub media: MediaServer,
+    /// The font the pages draw `system-ui` with, for exports to draw it with too.
+    pub ui_font: Option<String>,
     /// Whether Screenforge had run here before, as it was when the app started.
     pub ran_before: bool,
     /// What stops the transcription under way.
@@ -36,8 +38,11 @@ const PRIOR_RUN_MARKERS: [&str; 5] = [
 ];
 
 impl State {
-    pub fn open() -> Result<Self> {
-        Self::open_in(paths::data_dir())
+    pub fn open(ui_font: Option<String>) -> Result<Self> {
+        Ok(Self {
+            ui_font,
+            ..Self::open_in(paths::data_dir())?
+        })
     }
 
     pub fn open_in(data: PathBuf) -> Result<Self> {
@@ -54,6 +59,7 @@ impl State {
             log: Log::open(&data.join("logs")),
             media: MediaServer::start()?,
             library,
+            ui_font: None,
             ran_before,
             transcribing: Mutex::default(),
             exporting: Mutex::default(),
