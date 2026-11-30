@@ -159,3 +159,15 @@ impl Window {
         }
     }
 }
+
+/// A keyboard's layout, in xkb's words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Keyboard {
+    pub rules: String,
+    pub model: String,
+    pub layout: String,
+    pub variant: String,
+    pub options: String,
+    pub main: bool,
+}

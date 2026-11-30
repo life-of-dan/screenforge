@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 
-use crate::model::{Monitor, Point, Window};
+use crate::model::{Keyboard, Monitor, Point, Window};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 /// Bigger than any answer asked for here; past it the socket is not Hyprland's.
@@ -72,6 +72,32 @@ impl Hyprland {
         self.ask("j/clients")
     }
 
+    /// The window with that address, if it is still there.
+    pub fn window(&self, address: &str) -> Result<Option<Window>> {
+        Ok(self
+            .windows()?
+            .into_iter()
+            .find(|window| window.address == address))
+    }
+
+    /// The keyboard whose layout counts.
+    pub fn keyboard(&self) -> Result<Option<Keyboard>> {
+        #[derive(serde::Deserialize)]
+        struct Devices {
+            keyboards: Vec<Keyboard>,
+        }
+        let mut keyboards = self.ask::<Devices>("j/devices")?.keyboards;
+        keyboards.sort_by_key(|keyboard| !keyboard.main);
+        Ok(keyboards.into_iter().next())
+    }
+
+    /// Whether a tap on a touchpad is a click.
+    pub fn taps(&self) -> Result<bool> {
+        let option: serde_json::Value = self.ask("j/getoption input:touchpad:tap-to-click")?;
+        // Hyprland before 0.57 answers with a number.
+        Ok(option["bool"] != false && option["int"] != 0)
+    }
+
     /// The pointer, in the desktop's logical coordinates.
     pub fn pointer(&self) -> Result<Point> {
         self.ask("j/cursorpos")
@@ -108,6 +134,32 @@ mod tests {
                 y: 824.0
             }
         );
+    }
+
+    #[test]
+    fn the_main_keyboard_is_the_one_that_counts() {
+        let (_dir, hyprland) = answering(
+            r#"{"mice":[],"keyboards":[{"layout":"us","main":false},
+                {"layout":"de","options":"ctrl:nocaps","main":true}]}"#,
+        );
+        let keyboard = hyprland.keyboard().unwrap().unwrap();
+        assert_eq!(
+            (keyboard.layout.as_str(), keyboard.options.as_str()),
+            ("de", "ctrl:nocaps")
+        );
+    }
+
+    #[test]
+    fn taps_are_clicks_unless_turned_off() {
+        for (answer, taps) in [
+            (r#"{"option":"x","bool":true,"set":false}"#, true),
+            (r#"{"option":"x","bool":false,"set":true}"#, false),
+            (r#"{"option":"x","int":0,"set":true}"#, false),
+            (r#"{"option":"x","int":1,"set":true}"#, true),
+        ] {
+            let (_dir, hyprland) = answering(answer);
+            assert_eq!(hyprland.taps().unwrap(), taps, "{answer}");
+        }
     }
 
     #[test]

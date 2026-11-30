@@ -1,7 +1,9 @@
 //! FFmpeg, as processes: one reads the recording, one writes the video.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{PipeWriter, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
@@ -247,6 +249,67 @@ impl Ffmpeg {
         Ok(Reader { child, errors })
     }
 
+    /// Starts an encoder that keeps up with a recording: NV12 pictures on its standard input and,
+    /// with sound, samples on a pipe of their own.
+    pub fn record(&self, plan: &RecordPlan) -> Result<Recorder> {
+        let mut command = self.command();
+        command.args(device_arguments(plan.encoder));
+        // What comes is known, so there is nothing to look for in it.
+        command.args(["-probesize", "32", "-analyzeduration", "0"]);
+        command.args(["-f", "rawvideo", "-pix_fmt", "nv12"]);
+        command.args(["-color_range", "tv", "-colorspace", "bt709"]);
+        command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
+        command.args(["-s", &format!("{}x{}", plan.width, plan.height)]);
+        command.args(["-r", &plan.fps.to_string(), "-thread_queue_size", "64"]);
+        command.args(["-i", "pipe:0"]);
+        let sound = match plan.sound {
+            Some(sound) => {
+                let (from, to) = std::io::pipe()?;
+                hand_down(&mut command, &from);
+                command.args(["-probesize", "32", "-analyzeduration", "0"]);
+                command.args(["-f", "f32le", "-ar", &sound.rate.to_string()]);
+                command.args(["-ac", &sound.channels.to_string()]);
+                command.args(["-thread_queue_size", "1024"]);
+                command.args(["-i", &format!("pipe:{}", from.as_raw_fd())]);
+                command.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"]);
+                Some((from, to))
+            }
+            None => None,
+        };
+        if plan.encoder == "h264_vaapi" {
+            command.args(["-vf", "hwupload"]);
+        }
+        command.args(["-c:v", plan.encoder]);
+        command.args(live_arguments(plan.encoder));
+        // A picture that stands alone each second, so the editor can jump about in it.
+        command.args(["-g", &plan.fps.round().to_string(), "-bf", "0"]);
+        command.args(["-color_range", "tv", "-colorspace", "bt709"]);
+        command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
+        // Readable as far as it got if the computer stops, and an ordinary file at the end.
+        command.args([
+            "-movflags",
+            "+hybrid_fragmented+delay_moov",
+            "-frag_duration",
+            "2000000",
+        ]);
+        command.arg("-y").arg(&plan.output);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("FFmpeg did not start")?;
+        let errors = drain(&mut child);
+        let pictures = child.stdin.take().context("FFmpeg takes no pictures")?;
+        widen(&pictures);
+        Ok(Recorder {
+            child,
+            errors,
+            pictures: Some(pictures),
+            sound: sound.map(|(_, to)| to),
+        })
+    }
+
     /// Starts the encoder, which takes NV12 frames on its standard input.
     pub fn write_video(&self, plan: &WritePlan) -> Result<Writer> {
         let mut command = self.command();
@@ -298,6 +361,39 @@ impl Ffmpeg {
             input,
             errors,
         })
+    }
+}
+
+/// Lets the process that `command` starts have `pipe`, under its number here.
+fn hand_down(command: &mut Command, pipe: &impl AsRawFd) {
+    let fd = pipe.as_raw_fd();
+    // SAFETY: `fcntl` may be called between fork and exec, and the descriptor is the child's own
+    // copy of one that stays open until the process has started.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Makes a pipe hold more, so that a whole picture takes fewer turns to pass.
+fn widen(pipe: &impl AsRawFd) {
+    // SAFETY: a descriptor that is open; being refused the size changes nothing.
+    unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024) };
+}
+
+/// Settings that keep up with what happens as it happens, at a quality to edit from.
+fn live_arguments(encoder: &str) -> &'static [&'static str] {
+    match encoder {
+        "h264_nvenc" => &[
+            "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0",
+        ],
+        "h264_vaapi" => &["-qp", "20"],
+        "libx264" => &["-preset", "superfast", "-tune", "zerolatency", "-crf", "18"],
+        _ => &["-b:v", "24M"],
     }
 }
 
@@ -435,6 +531,51 @@ pub struct WritePlan {
     pub quality: Quality,
     pub audio: Option<Audio>,
     pub audio_kbps: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Samples {
+    pub rate: u64,
+    pub channels: u64,
+}
+
+pub struct RecordPlan {
+    pub output: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub encoder: &'static str,
+    /// Sound as 32-bit floating point samples.
+    pub sound: Option<Samples>,
+}
+
+/// An encoder at work. What it takes is taken from it once, by the threads that feed it.
+pub struct Recorder {
+    child: Child,
+    errors: Option<Errors>,
+    pub pictures: Option<ChildStdin>,
+    pub sound: Option<PipeWriter>,
+}
+
+impl Recorder {
+    /// Waits for the file, once nothing feeds it any more.
+    pub fn finish(mut self) -> Result<()> {
+        drop(self.pictures.take());
+        drop(self.sound.take());
+        let status = self.child.wait()?;
+        let said = complaint(self.errors.take());
+        if !status.success() {
+            bail!("FFmpeg could not write the recording: {said}");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 pub struct Writer {

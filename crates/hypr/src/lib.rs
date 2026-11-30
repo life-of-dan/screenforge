@@ -9,6 +9,6 @@ mod pointer;
 mod select;
 
 pub use ipc::{Hyprland, socket_dir};
-pub use model::{Monitor, Point, Rect, Window};
+pub use model::{Keyboard, Monitor, Point, Rect, Window};
 pub use pointer::{PointerTracker, Sample};
 pub use select::{Target, targets, window_at};
