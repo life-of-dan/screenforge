@@ -1,4 +1,4 @@
-import { screenforgeBridge } from '../../../electron/bridge';
+import { screenforgeBridge } from './api';
 import { normalizeSavedProject } from 'src/lib/effects/frame';
 import { decideWhatsNew } from 'src/lib/whatsNew/decision';
 import type {
@@ -23,7 +23,7 @@ import { watchDrags } from './drag';
 import { call, createSubscription, createVoidSubscription } from './ipc';
 import { watchPlayers } from './player';
 
-// Runs before the app's own code and gives it `window.screenforge`, as Electron's preload does.
+// Runs before the app's own code and gives it `window.screenforge`.
 
 declare global {
   interface Window {

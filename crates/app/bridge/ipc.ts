@@ -2,8 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { pack } from './pack';
 
-// Stands in for electron/lib/ipc-renderer.ts in the Rust app's build: the same four helpers, so
-// every module's bridge.ts serves both shells.
+// How the pages reach the app: they call it, or hear from it.
 
 export async function call<Result>(channel: string, args: unknown[]): Promise<Result> {
   try {

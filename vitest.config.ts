@@ -6,9 +6,6 @@ export default defineConfig({
     environment: 'jsdom',
     include: [
       'src/**/*.test.{ts,tsx}',
-      'electron/**/*.test.{ts,tsx}',
-      'shared/**/*.test.{ts,tsx}',
-      'scripts/**/*.test.{ts,tsx}',
       'crates/app/bridge/**/*.test.ts',
     ],
     setupFiles: ['./src/test-setup.ts'],

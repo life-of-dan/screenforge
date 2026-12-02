@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-bunx vite build -c vite.app.config.mts --logLevel warn
+bunx vite build --logLevel warn
 cargo build -p screenforge-app --features bundled,inspect
 cargo build -p screenforge-mcp
 cargo build -p screenforge-capture --example pointer

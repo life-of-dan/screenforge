@@ -7,11 +7,11 @@
 _root="$(dirname "$(dirname "$startdir")")"
 
 pkgname=screenforge
-# The Linux version. pacman versions can't contain hyphens; without them it
-# still sorts 0.11.0-beta.1 before 0.11.0.
-pkgver="$(sed -n 's/.*"linux": *"\([^"]*\)".*/\1/p' "$_root/versions.json" | tr -d '-')"
-# Above 1, which the package of the Electron app has. 3 is for FFmpeg 9.1.
-pkgrel=3
+# pacman versions can't contain hyphens; without them it still sorts 0.11.0-beta.1
+# before 0.11.0.
+pkgver="$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$_root/package.json" | tr -d '-')"
+# 1 was the Electron app, 3 is for FFmpeg 9.1.
+pkgrel=4
 pkgdesc='Screen recorder that zooms and tracks the cursor automatically'
 arch=('x86_64')
 url='https://github.com/screenforgeai/screenforge'
@@ -64,9 +64,7 @@ build() {
 
   # makepkg's flags would rebuild what is in target/ for development.
   export CARGO_TARGET_DIR="$_root/.packaging-cache/target"
-  bun run build:app
-  bun run build:mcp
-  bun run build:export
+  bun run build
 }
 
 package() {

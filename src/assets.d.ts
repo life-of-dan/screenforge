@@ -28,7 +28,7 @@ declare module '*.mp3' {
   export default url;
 }
 
-// Click sounds: the renderer build embeds these as data URLs (electron.vite.config.mts).
+// Click sounds: the renderer build embeds these as data URLs (vite.config.mts).
 declare module '*.wav' {
   const url: string;
   export default url;

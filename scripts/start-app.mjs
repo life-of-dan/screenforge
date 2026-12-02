@@ -7,7 +7,7 @@ const captions = spawn('cargo', ['build', '-p', 'screenforge-captions', '--featu
 // Without it the app still runs, and says that captions are not installed.
 await new Promise((done) => captions.once('exit', done));
 
-const pages = spawn('bunx', ['vite', '-c', 'vite.app.config.mts'], { stdio: 'inherit' });
+const pages = spawn('bunx', ['vite'], { stdio: 'inherit' });
 for (let attempt = 0; attempt < 100; attempt++) {
   const up = await fetch('http://127.0.0.1:5183/').then(
     () => true,

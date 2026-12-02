@@ -1,4 +1,4 @@
-//! Which channel does what. The channels are those of `electron/channels.ts`.
+//! Which channel does what. The channels are those of `bridge/channels.ts`.
 
 use std::sync::Arc;
 
@@ -216,9 +216,9 @@ pub fn handler(channel: &str) -> Result<Handler> {
 mod tests {
     use super::*;
 
-    const SOURCE: &str = include_str!("../../../electron/channels.ts");
+    const SOURCE: &str = include_str!("../bridge/channels.ts");
 
-    /// The channels of `electron/channels.ts`.
+    /// The channels of `bridge/channels.ts`.
     fn channels() -> Vec<&'static str> {
         SOURCE
             .lines()
@@ -232,11 +232,10 @@ mod tests {
 
     /// Those the pages call, rather than hear on.
     fn called() -> Vec<&'static str> {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../electron/modules");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/bridge/modules");
         let mut bridges = String::new();
         for module in std::fs::read_dir(root).unwrap() {
-            let bridge = module.unwrap().path().join("bridge.ts");
-            bridges.push_str(&std::fs::read_to_string(bridge).unwrap());
+            bridges.push_str(&std::fs::read_to_string(module.unwrap().path()).unwrap());
         }
         // A bridge names a channel as CH.module.NAME; the list of them as NAME: 'module:name'.
         let mut called = Vec::new();

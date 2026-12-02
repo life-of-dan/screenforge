@@ -32,7 +32,7 @@ fn available() -> bool {
 
 fn media(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test/fixtures/export/media")
+        .join("../../test/fixtures/media")
         .join(name)
 }
 
