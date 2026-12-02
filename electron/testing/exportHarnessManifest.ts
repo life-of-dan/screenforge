@@ -9,7 +9,8 @@ import type {
   ExportCapturePerfStats,
   ExportChunkStats,
 } from '../../src/types';
-import type { MediaSegment, ZoomClip } from '../../src/types/timeline';
+import type { TextClip } from '../../src/types';
+import type { CameraClip, MaskClip, MediaSegment, ZoomClip } from '../../src/types/timeline';
 import type { MotionClip } from '../../src/lib/animation/motionClips';
 import { normalizeMotionClips } from '../../src/lib/animation/motionClips';
 import type { FrameSettings } from '../../src/lib/effects/frame';
@@ -36,6 +37,9 @@ export interface ExportFixtureManifest {
   mediaSegments: MediaSegment[];
   zoomClips?: ZoomClip[];
   motionClips?: MotionClip[];
+  textClips?: TextClip[];
+  maskClips?: MaskClip[];
+  cameraClips?: CameraClip[];
   frame?: PartialFrameSettings;
   camera?: PartialCameraSettings;
   keyboard?: Partial<ProjectKeyboardSettings>;
@@ -135,6 +139,7 @@ function mergeFrameSettings(override?: PartialFrameSettings): FrameSettings {
       ...base.background,
       ...override.background,
     },
+    ...(override.windowBar && { windowBar: override.windowBar }),
   };
 }
 

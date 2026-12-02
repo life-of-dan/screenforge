@@ -67,7 +67,7 @@ export async function runExportHarness(
     const storeSnapshot = createCaptureStoreSnapshot({
       frame: manifest.frame,
       zoomClips: manifest.zoomClips,
-      textClips: [],
+      textClips: manifest.textClips ?? [],
       camera: manifest.camera,
       keyboard: manifest.keyboard,
       cursorEnabled: true,
@@ -83,8 +83,8 @@ export async function runExportHarness(
       cursorClickShrink: manifest.cursor.clickShrink ?? false,
       cursorColor: manifest.cursor.color ?? DEFAULT_CURSOR_SETTINGS.color,
       cursorLabel: manifest.cursor.label ?? DEFAULT_CURSOR_SETTINGS.label,
-      cameraClips: [],
-      maskClips: [],
+      cameraClips: manifest.cameraClips ?? [],
+      maskClips: manifest.maskClips ?? [],
       motionClips: manifest.motionClips ?? [],
     });
 
