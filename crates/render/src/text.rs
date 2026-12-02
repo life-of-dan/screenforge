@@ -1,4 +1,8 @@
-//! Letters, from the machine's fonts.
+//! Letters, from the machine's fonts and the app's own.
+
+use std::collections::HashMap;
+use std::process::Command;
+use std::sync::Arc;
 
 use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight,
@@ -25,10 +29,15 @@ impl Face {
     }
 }
 
-/// The machine's fonts. Finding them takes a moment, so it waits until there is something to write.
+/// The font of the app's pages, which a machine may not have.
+const GEIST: &[u8] = include_bytes!("../../../src/assets/fonts/Geist.ttf");
+
+/// The machine's fonts and the app's. Finding them takes a moment, so it waits until there is something to write.
 pub struct Pen {
     fonts: FontSystem,
     cache: SwashCache,
+    /// What stands in for fonts that are not here.
+    stand_ins: HashMap<String, Option<String>>,
 }
 
 impl Default for Pen {
@@ -40,8 +49,11 @@ impl Default for Pen {
 impl Pen {
     pub fn new() -> Self {
         let mut fonts = FontSystem::new();
+        fonts
+            .db_mut()
+            .load_font_source(fontdb::Source::Binary(Arc::new(GEIST)));
         // The desktop's own font, which is what the editor's pages draw `system-ui` with.
-        let found = std::process::Command::new("fc-match")
+        let found = Command::new("fc-match")
             .args(["-f", "%{family[0]}", "system-ui"])
             .output();
         if let Ok(found) = found
@@ -53,11 +65,32 @@ impl Pen {
         Self {
             fonts,
             cache: SwashCache::new(),
+            stand_ins: HashMap::new(),
         }
     }
 
+    fn has(&self, family: &str) -> bool {
+        let mut names = self.fonts.db().faces().flat_map(|face| &face.families);
+        names.any(|(name, _)| name == family)
+    }
+
+    /// A font that is not here may have another made to its measures that is, such as Liberation
+    /// Mono for Courier New. Browsers take that one, and otherwise the next in the list.
+    fn stand_in(&mut self, family: &str) -> Option<String> {
+        if self.has(family) {
+            return None;
+        }
+        if let Some(known) = self.stand_ins.get(family) {
+            return known.clone();
+        }
+        let found = made_alike(family).into_iter().find(|name| self.has(name));
+        self.stand_ins.insert(family.to_owned(), found.clone());
+        found
+    }
+
     pub fn shape(&mut self, text: &str, look: &Face, size: f32) -> Buffer {
-        let family = match look.family.as_str() {
+        let stand_in = self.stand_in(&look.family);
+        let family = match stand_in.as_deref().unwrap_or(&look.family) {
             "monospace" | "ui-monospace" => Family::Monospace,
             "serif" | "ui-serif" => Family::Serif,
             "system-ui" | "ui-sans-serif" | "sans-serif" | "" => Family::SansSerif,
@@ -172,6 +205,41 @@ impl Pen {
     }
 }
 
+/// The fonts that fontconfig says are made to the measures of another, not merely of its kind.
+fn made_alike(family: &str) -> Vec<String> {
+    let mut pattern = String::new();
+    for letter in family.chars() {
+        if matches!(letter, '\\' | '-' | ':' | ',') {
+            pattern.push('\\');
+        }
+        pattern.push(letter);
+    }
+    let output = Command::new("fc-pattern")
+        .args(["--config", "--", &pattern, "family"])
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    strong(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The names that fc-pattern marks as strong: `family: "Courier New"(s) "Courier"(w)`.
+fn strong(listed: &str) -> Vec<String> {
+    let Some((_, names)) = listed.split_once("family:") else {
+        return Vec::new();
+    };
+    names
+        .split(')')
+        .filter_map(|one| {
+            one.trim()
+                .strip_suffix("(s")?
+                .strip_prefix('"')?
+                .strip_suffix('"')
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// How far shaped text goes.
 pub fn width(buffer: &Buffer) -> f64 {
     buffer
@@ -184,6 +252,19 @@ pub fn width(buffer: &Buffer) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fonts_made_alike_stand_in() {
+        let listed = "Pattern has 1 elts (size 16)\n\tfamily: \"Courier New\"(s) \
+            \"Liberation Mono\"(s) \"Courier\"(w) \"Noto Sans Mono\"(w)\n\n";
+        assert_eq!(strong(listed), ["Courier New", "Liberation Mono"]);
+        assert!(strong("").is_empty());
+        // The app's own font needs none, and a font no one knows has none.
+        let mut pen = Pen::new();
+        assert!(pen.has("Geist"));
+        assert_eq!(pen.stand_in("Geist"), None);
+        assert_eq!(pen.stand_in("No Such-Font, Anywhere"), None);
+    }
 
     #[test]
     fn letters_are_inked_in_their_color() {

@@ -208,6 +208,11 @@ async function tryIt(page: Page): Promise<void> {
   await page.until("document.body.innerText.includes('Demo project')");
   check('the library lists the project', true);
 
+  const font = await page.run<string>(
+    `document.fonts.load('12px Geist').then((faces) => faces.map((face) => face.status).join())`,
+  );
+  check('its font is its own', font === 'loaded', font);
+
   const settings = await page.run<{ language: string }>(
     "window.screenforge.saveSettings({ language: 'de' })",
   );

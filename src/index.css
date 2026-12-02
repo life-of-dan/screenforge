@@ -1,5 +1,12 @@
-@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&display=swap");
 @import "tailwindcss";
+
+/* Shipped with the app, which asks no one else for it. Exports draw with the same file. */
+@font-face {
+  font-family: "Geist";
+  src: url("./assets/fonts/Geist.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
 
 @custom-variant dark (&:is(.dark *));
 

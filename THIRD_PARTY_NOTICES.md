@@ -26,6 +26,13 @@ executable, invoked as a subprocess for capture, muxing, and export.
 - **License text:** https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
   and https://www.gnu.org/licenses/lgpl-3.0.html
 
+## Geist
+
+The font of the app's pages, in `src/assets/fonts/`, which exports can write with too.
+
+- **License:** SIL Open Font License 1.1, in `src/assets/fonts/Geist-OFL.txt`
+- **Source:** https://github.com/vercel/geist-font
+
 ## libuiohook (via `uiohook-napi`)
 
 Mouse and keyboard event capture uses the
