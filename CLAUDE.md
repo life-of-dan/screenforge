@@ -81,6 +81,8 @@ projects and settings, so a change to either must keep both working.
   for each frame.
 - `Scene::frame` builds on the frame before it: ask for frames in order.
 - Real export tests skip without a GPU; `SCREENFORGE_REQUIRE_GPU=1` makes that a failure.
+- FFmpeg drops options between versions and Arch ships the newest. Use as few as do, and test what
+  runs it with the real one (`crates/media/tests`).
 - Times are seconds. Timeline time and recording time differ once there are cuts or speed changes;
   convert with `MediaSegment::source_at`.
 
@@ -112,7 +114,7 @@ In the app:
   with `createScreenforgeFileUrl`, which uses the media server here and `screenforge://` in Electron.
 - Never mute a video that plays off-screen: WebKitGTK stops it. Use `silence` from `src/lib/silence.ts`.
 - The pages have a content security policy (`tauri.conf.json`): no `eval`, no inline scripts, nothing
-  from other hosts.
+  from other hosts. Fonts are in `src/assets/fonts/`, which `render` writes with too.
 - Motion exists twice, in `src/lib/animation/` and `crates/render/src/moves.rs`. Both are tested
   against `test/fixtures/render/moves.json`; see `moves.golden.test.ts` for changing it.
 

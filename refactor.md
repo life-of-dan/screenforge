@@ -2,7 +2,7 @@
 
 Screenforge has moved from Electron to Rust, with its picture work on the GPU, and is at home on Arch
 Linux with Hyprland. This file records where that stands, what was decided and why, and what is left.
-Branch: `rust-core`. Last updated 2026-12-01.
+Branch: `rust-core`. Last updated 2026-12-02.
 
 **Two apps.** The Rust one (`bun run start:app`) does everything on Linux with Hyprland. The Electron
 one (`bun run start`) is still here for macOS, Windows and other Linux desktops. They share their
@@ -26,12 +26,12 @@ pages, their projects and their settings.
 | Crate | What it does | Tests |
 |---|---|---|
 | `core` | Project model that keeps unknown fields, edits that apply whole or not at all, library with backups and stale-edit checks, settings, presets, thread placement, the live edit socket | 37 |
-| `media` | FFmpeg, as processes: probing, reading, writing, recording, joining, GIF, WebM, preview copies | 5 |
+| `media` | FFmpeg, as processes: probing, reading, writing, recording, joining, GIF, WebM, preview copies | 6 |
 | `hypr` | Monitors, windows in stacking order, pointer tracker, keyboard layout. Reads Hyprland's IPC only | 15 |
 | `capture` | Records screens, windows, areas, sound, camera, clicks and keys; stills; global shortcuts | 31 |
-| `render` | Draws frames and exports video. No window, no display connection | 70 + 8 real exports |
+| `render` | Draws frames and exports video. No window, no display connection | 71 + 8 real exports |
 | `captions` | Speech to words on the GPU, in a process of its own | 17 |
-| `app` | The Tauri app: the pages in a webview, and all they ask for | 37 + 71 checks of the running app |
+| `app` | The Tauri app: the pages in a webview, and all they ask for | 37 + 72 checks of the running app |
 | `mcp` | `screenforge-mcp`: eleven tools over stdio, on the official SDK | 11 |
 
 ### The app
@@ -165,9 +165,16 @@ such as a zoom from a newer version, is refused by name.
 Shapes and letters are drawn once on the CPU (resvg, cosmic-text) and placed by the GPU, with smaller
 versions for when they are shown small. All the rest is drawn by the GPU for each frame.
 
-It differs from the editor's own drawing in these ways, each on purpose: Pixi stretches the pixels
-around a cinematic zoom's content, which smears its shadow, and its depth depends on the size of the
-texture it happened to get; the renderer does neither.
+It differs from the editor's own drawing in these ways, each on purpose:
+
+| | The editor (Pixi) | The renderer |
+|---|---|---|
+| Around a cinematic zoom | Stretches pixels, which smears the shadow | Leaves it as it is |
+| A cinematic zoom's darkening | Depends on the size of the texture it got | Depends on the picture |
+| A cinematic zoom that is moving | Bends along the diagonal: its two triangles tilt differently | Stays flat |
+| The cursor in one | Up to 4 pixels off what it points at | Within about 1.5 |
+| A blurred background | Darkens at the edges | Is even |
+| The line under a window bar | Partly see-through, so too dark | Has its own color |
 
 **Compared with the Electron app.** The same fixtures were exported by both and compared in RGB. Size
 and frame count were equal in every case.
@@ -182,9 +189,29 @@ and frame count were equal in every case.
 | Motion: tilts, slides, fades, a push, an orbit | 43.7 dB | 39.6 |
 
 The zoom and cursor score is the plain one's, so movement adds no difference; what remains is two
-encoders on saturated test bars. Electron ran with software GL in a virtual display. Masks and
-captions were not compared: Electron's test harness ignores them. Captions were compared by eye with
+encoders on saturated test bars. Electron ran with software GL in a virtual display. Captions were compared by eye with
 the editor's preview: same font, size, place and colors.
+
+The newer effects, on 2026-12-02, with a recording whose colors are easier on encoders. 39.7 dB is
+therefore what two exports of the same picture score:
+
+| Sample | Average PSNR | Why it is lower |
+|---|---|---|
+| Plain, and touch cursor, highlight with ripple | 39.7 dB | |
+| Magnifier | 39.5 dB | |
+| Spotlight | 42.4 dB | |
+| Camera | 39.1 dB | |
+| Text in Courier New | 39.4 dB | |
+| Window bar: Windows, browser | 39.3, 38.8 dB | |
+| Keyboard | 38.1 dB | Chromium's default font is another |
+| Window bar: Mac | 35.4 dB | The line under it, above |
+| Cinematic zoom with a mask | 33.7 dB | As above |
+| Cinematic zoom, left and right | 31.9, 28.9 dB | As above, and the cursor |
+| Blurred background | 29.6 dB | Its edges, above |
+| Text in a font that is not installed | 28.7 dB | Chromium's default font is another |
+
+One fault of the renderer showed: a font that is not installed was replaced by the default one, where
+browsers take one made to its measures, such as Liberation Mono for Courier New. It does now.
 
 Motion's poses are tested against the editor's own code through `test/fixtures/render/moves.json`,
 which both sides check. The other effects were compared by eye with the editor's code, not measured.
@@ -297,12 +324,12 @@ devices and the camera; what takes long to start is started before the first pic
 ## Next
 
 1. **Try the toolbar, pickers, tray and shortcuts on the real session**, by hand. They passed on a
-   Hyprland in a sandbox, where no shell and no plugins run.
+   Hyprland in a sandbox, where no shell and no plugins run. Install package 0.10.1-3 first: the one
+   before cannot record or export with FFmpeg 9.1.
 2. **Remove Electron**, if it is to go. With it go macOS, Windows, X11 and other Wayland desktops, the
    installers and updates for them, and sharing, which is upstream's service. Nothing in Rust has been
    tried there, and recording there would be new work.
-3. **Compare the newer effects with Electron's exports** in numbers, as the first ones were.
-4. **Preview drawn by `render`**, should copies not be enough.
+3. **Preview drawn by `render`**, should copies not be enough.
 
 ## Log
 
@@ -326,6 +353,13 @@ devices and the camera; what takes long to start is started before the first pic
 - `render`: the rest of the effects, window bars, cinematic zoom, music, click sounds, WebM, GIF.
 - Live edits, and captions for Claude.
 - Preview copies, the first start's window, and a pacman package of the Rust app.
+
+**2026-12-02**
+- FFmpeg 9.1 no longer takes `-thread_queue_size` for what it reads, which ended every recording and
+  export. It is not used any more, and a test records with the FFmpeg that is installed.
+- The newer effects compared with Electron's exports, and fonts replaced as browsers replace them.
+- The pages' font, Geist, is part of the app. They asked Google for it: Electron at each start, and
+  the Rust app's security policy blocked it, so it was drawn with another.
 
 ## Found on the way
 

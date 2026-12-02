@@ -10,8 +10,8 @@ pkgname=screenforge
 # The Linux version. pacman versions can't contain hyphens; without them it
 # still sorts 0.11.0-beta.1 before 0.11.0.
 pkgver="$(sed -n 's/.*"linux": *"\([^"]*\)".*/\1/p' "$_root/versions.json" | tr -d '-')"
-# Above 1, which the package of the Electron app has.
-pkgrel=2
+# Above 1, which the package of the Electron app has. 3 is for FFmpeg 9.1.
+pkgrel=3
 pkgdesc='Screen recorder that zooms and tracks the cursor automatically'
 arch=('x86_64')
 url='https://github.com/screenforgeai/screenforge'
@@ -83,4 +83,6 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/512x512/apps/screenforge.png"
   install -Dm644 "$_root/THIRD_PARTY_NOTICES.md" \
     "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+  install -Dm644 "$_root/src/assets/fonts/Geist-OFL.txt" \
+    "$pkgdir/usr/share/licenses/$pkgname/Geist-OFL.txt"
 }
