@@ -292,16 +292,16 @@ impl Ffmpeg {
         command.args(["-color_range", "tv", "-colorspace", "bt709"]);
         command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
         command.args(["-s", &format!("{}x{}", plan.width, plan.height)]);
-        command.args(["-r", &plan.fps.to_string(), "-thread_queue_size", "64"]);
+        command.args(["-r", &plan.fps.to_string()]);
         command.args(["-i", "pipe:0"]);
         let sound = match plan.sound {
             Some(sound) => {
                 let (from, to) = std::io::pipe()?;
+                widen(&to);
                 hand_down(&mut command, &from);
                 command.args(["-probesize", "32", "-analyzeduration", "0"]);
                 command.args(["-f", "f32le", "-ar", &sound.rate.to_string()]);
                 command.args(["-ac", &sound.channels.to_string()]);
-                command.args(["-thread_queue_size", "1024"]);
                 command.args(["-i", &format!("pipe:{}", from.as_raw_fd())]);
                 command.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"]);
                 Some((from, to))
@@ -496,14 +496,7 @@ impl Ffmpeg {
         command.args(["-color_range", "tv", "-colorspace", "bt709"]);
         command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
         command.args(["-s", &format!("{}x{}", plan.width, plan.height)]);
-        command.args([
-            "-r",
-            &plan.fps.to_string(),
-            "-thread_queue_size",
-            "64",
-            "-i",
-            "pipe:0",
-        ]);
+        command.args(["-r", &plan.fps.to_string(), "-i", "pipe:0"]);
         if let Some(audio) = &plan.audio {
             for file in &audio.files {
                 command.arg("-i").arg(file);
