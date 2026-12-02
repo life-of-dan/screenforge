@@ -1,10 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from 'src/lib/ui';
 import { IconCamera, IconPlayerRecordFilled, IconRestart } from 'src/lib/icons';
 import { nudgeForKey } from 'src/lib/areaNudge';
-import { selectionToImageRect } from 'src/lib/recording/waylandPicker';
-import type { AreaSelectorPurpose, AreaSelectorStill } from 'src/types';
+import type { AreaSelectorPurpose } from 'src/types';
 
 type SelectionRect = {
   x: number;
@@ -82,52 +81,10 @@ type Props = {
 };
 
 export const AreaSelector = ({ purpose = 'record' }: Props) => {
-  const isScreenshot = purpose === 'screenshot' || purpose === 'screenshot-still';
-  // Wayland: the area is drawn on a still of the screen picked in the share dialog, shown fitted
-  // here, and sent back in the still's own pixels.
-  const onStill = purpose === 'screenshot-still' || purpose === 'record-still';
-  const [still, setStill] = useState<AreaSelectorStill | null>(null);
-  // Read by confirm: the key handler that calls it is re-attached only after a render, so a key
-  // pressed just as the still arrives would otherwise see none.
-  const stillRef = useRef<AreaSelectorStill | null>(null);
-  useEffect(() => {
-    if (!onStill) {
-      return;
-    }
-    let live = true;
-    void window.screenforge.getAreaSelectorStill().then((next) => {
-      if (live) {
-        stillRef.current = next;
-        setStill(next);
-      }
-    });
-    return () => {
-      live = false;
-    };
-  }, [onStill]);
-
-  /** Sends a selection in this window's pixels, or in the still's when drawing on one. */
-  const confirm = useCallback(
-    (rect: SelectionRect) => {
-      if (!onStill) {
-        void window.screenforge.confirmAreaSelection(rect);
-        return;
-      }
-      const shown = stillRef.current;
-      if (!shown) {
-        return;
-      }
-      const onImage = selectionToImageRect(
-        rect,
-        { width: window.innerWidth, height: window.innerHeight },
-        shown,
-      );
-      if (onImage) {
-        void window.screenforge.confirmAreaSelection(onImage);
-      }
-    },
-    [onStill],
-  );
+  const isScreenshot = purpose === 'screenshot';
+  const confirm = useCallback((rect: SelectionRect) => {
+    void window.screenforge.confirmAreaSelection(rect);
+  }, []);
   const [confirmedRect, setConfirmedRect] = useState<SelectionRect | null>(null);
   const [drawCurrent, setDrawCurrent] = useState<{ x: number; y: number } | null>(null);
   const [dragState, setDragState] = useState<DragState>(null);
@@ -332,15 +289,7 @@ export const AreaSelector = ({ purpose = 'record' }: Props) => {
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
     >
-      {onStill && still && (
-        <img
-          src={still.dataUrl}
-          alt=""
-          draggable={false}
-          className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain"
-        />
-      )}
-      {/* Four-panel overlay — avoids SVG mask rendering issues in transparent Electron windows */}
+      {/* Four-panel overlay — an SVG mask would not draw right in a transparent window */}
       {(!selection || !isValidSelection) && (
         <div
           className="absolute inset-0 pointer-events-none"

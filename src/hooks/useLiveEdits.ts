@@ -2,7 +2,7 @@ import * as React from 'react';
 import { answerLiveRequest, type LiveEditor } from 'src/lib/live-edits';
 import { useStore } from '../store';
 
-/** Lets another program, such as Claude, edit the open project. Only the Rust app has that. */
+/** Lets another program, such as Claude, edit the open project. */
 export function useLiveEdits(editor: LiveEditor): void {
   const editorRef = React.useRef(editor);
   React.useEffect(() => {
@@ -11,9 +11,6 @@ export function useLiveEdits(editor: LiveEditor): void {
 
   React.useEffect(() => {
     const live = window.screenforge.liveEdits;
-    if (!live) {
-      return;
-    }
     // One at a time: each sees what the one before it made.
     let last: Promise<void> = Promise.resolve();
     const offRequest = live.onRequest((request) => {

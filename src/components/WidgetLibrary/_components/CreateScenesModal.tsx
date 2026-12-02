@@ -1014,8 +1014,8 @@ export const CreateScenesModal = ({ open, onClose, onStartRecording }: Props) =>
                 )}
                 <div className="flex items-center gap-1 opacity-60">
                   {[
-                    [navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl', '⌥', '['],
-                    [navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl', '⌥', ']'],
+                    ['Ctrl', 'Alt', '['],
+                    ['Ctrl', 'Alt', ']'],
                   ].map((keys, gi) => (
                     <span key={gi} className="flex items-center gap-0.5">
                       {gi > 0 && <span className="px-0.5 text-[10px] text-sf-muted/40">/</span>}

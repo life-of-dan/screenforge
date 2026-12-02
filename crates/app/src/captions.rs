@@ -3,14 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use screenforge_captions::{Device, Model, Request, Stage, transcribe as listen};
 use screenforge_core::paths;
 use serde_json::{Value, json};
-use tauri_plugin_dialog::DialogExt;
 
 use crate::call::Call;
-use crate::files;
 use crate::router::Context;
 use crate::state::{claim, lock};
 
@@ -74,24 +72,4 @@ pub fn cancel(context: &Context, _call: &Call) -> Result<Value> {
         running.store(true, Ordering::Relaxed);
     }
     Ok(Value::Null)
-}
-
-pub fn export_srt(context: &Context, call: &Call) -> Result<Value> {
-    let text: String = call.get(0)?;
-    let name: String = call.get(1)?;
-    let picked = context
-        .app
-        .dialog()
-        .file()
-        .set_title("Save subtitles")
-        .add_filter("SubRip Subtitle", &["srt"])
-        .set_file_name(files::with_extension(&name, "srt"))
-        .blocking_save_file();
-    let Some(picked) = picked else {
-        return Ok(Value::Null);
-    };
-    let path = picked.into_path().map_err(|error| anyhow!("{error}"))?;
-    let path = files::ending_in(path, "srt");
-    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
-    Ok(json!(path))
 }

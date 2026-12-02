@@ -1,25 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordingResult } from '../../types/index';
 import {
-  displaySurfaceOf,
   knownBrowserOf,
   pageTitleFromWindowTitle,
   recordingPageVisits,
   windowBarStartText,
 } from './captureSource';
-
-const track = (displaySurface?: string) =>
-  ({ getSettings: () => ({ displaySurface }) }) as unknown as MediaStreamTrack;
-
-describe('displaySurfaceOf', () => {
-  it('reads what the portal shared', () => {
-    expect(displaySurfaceOf(track('browser'))).toBe('browser');
-    expect(displaySurfaceOf(track('window'))).toBe('window');
-    expect(displaySurfaceOf(track('monitor'))).toBe('monitor');
-    expect(displaySurfaceOf(track(undefined))).toBeUndefined();
-    expect(displaySurfaceOf(undefined)).toBeUndefined();
-  });
-});
 
 describe('knownBrowserOf', () => {
   it('names the browser from the app, or else the title', () => {

@@ -30,16 +30,9 @@ import {
   buildExportSettings,
   loadStoredExportSettings,
 } from '../lib/export/exportSettingsStorage';
-import {
-  prerenderSettingsKey,
-  selectPrerenderReadiness,
-  usePrerenderStore,
-} from '../hooks/useExportPrerender';
 import { estimateDisplayExportSizeBytes } from '../lib/export/estimate';
 import { stripExt } from '../lib/utils';
-import type { ExportFormat, ExportSettings } from '../types';
-import { SharePanel } from './Share/SharePanel';
-import { useFeatureFlags } from '../hooks/useFeatureFlags';
+import type { ExportSettings } from '../types';
 
 const KOFI_URL = 'https://ko-fi.com/mohibarshi';
 
@@ -62,14 +55,6 @@ function dirnameFromFilePath(filePath: string): string | null {
     return null;
   }
   return filePath.slice(0, slashIdx);
-}
-
-const EXPORT_FORMATS: readonly ExportFormat[] = ['mp4', 'mov', 'webm', 'gif'];
-
-/** The format of the file the export wrote (it can differ from the one picked). */
-function formatFromPath(filePath: string, fallback: ExportFormat): ExportFormat {
-  const ext = filePath.slice(filePath.lastIndexOf('.') + 1).toLowerCase();
-  return EXPORT_FORMATS.find((format) => format === ext) ?? fallback;
 }
 
 function formatFileSize(bytes: number): string {
@@ -95,15 +80,6 @@ const controlCls = 'text-md h-9 border-sf-border bg-sf-panel text-sf-primary';
 type TFunction = (key: string) => string;
 
 const progressLabel = (state: ExportState, t: TFunction): string => {
-  if (state.status === 'rendering') {
-    if (state.progress === 0) {
-      return t('preparing');
-    }
-    if (state.progress >= 0.96) {
-      return t('finalizingRender');
-    }
-    return t('capturingEncoding');
-  }
   if (state.status === 'encoding') {
     if (state.progress >= 0.95) {
       return t('writingOutput');
@@ -133,19 +109,6 @@ const ExportModal = ({
 }: ExportModalProps) => {
   const { t } = useTranslation('export');
   const [settings, setSettings] = useState(() => loadStoredExportSettings());
-  // Select plain fields: a selector that builds a new object on every call
-  // makes the store re-render the dialog endlessly.
-  const prerenderStatus = usePrerenderStore((state) => state.status);
-  const prerenderStateVersion = usePrerenderStore((state) => state.stateVersion);
-  const prerenderSettingsUsed = usePrerenderStore((state) => state.settingsKey);
-  const prerenderReadiness = selectPrerenderReadiness(
-    {
-      status: prerenderStatus,
-      stateVersion: prerenderStateVersion,
-      settingsKey: prerenderSettingsUsed,
-    },
-    prerenderSettingsKey(settings),
-  );
   const [outputPath, setOutputPath] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -153,8 +116,6 @@ const ExportModal = ({
   const [willOverwrite, setWillOverwrite] = useState(false);
   const [etaSeconds, setEtaSeconds] = useState<number | null>(null);
   const captions = useStore((s) => s.captions);
-  const currentProjectId = useStore((s) => s.currentProjectId);
-  const { directorSharing, chunkedExport } = useFeatureFlags();
   const exportStartRef = useRef<number | null>(null);
   // Tracks which (recordingName, format) pair the current outputPath was generated for,
   // so we re-suggest when the recording or format changes even if a path is already set.
@@ -376,7 +337,7 @@ const ExportModal = ({
           </Button>
         </div>
 
-        {/* Done: where the file went, and the share link (#26) */}
+        {/* Done: where the file went */}
         {exportedPath && (
           <>
             {/* min-w-0: the dialog is a grid, so a long path would widen it past the window. */}
@@ -390,15 +351,6 @@ const ExportModal = ({
                   </p>
                 </div>
               </div>
-              {directorSharing && (
-                <SharePanel
-                  filePath={exportedPath}
-                  format={formatFromPath(exportedPath, settings.format)}
-                  durationS={duration}
-                  title={recordingName}
-                  projectId={currentProjectId ?? null}
-                />
-              )}
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-sf-border/40 px-6 pb-[20px] pt-[14px]">
               <Button
@@ -574,23 +526,6 @@ const ExportModal = ({
               <p className="text-md text-sf-muted -mt-2">
                 {t('estimatedSize')}{' '}
                 <span className="tabular-nums text-sf-secondary">{estimatedSize}</span>
-                {/* Stays mounted so screen readers hear the readiness change. */}
-                {chunkedExport && (
-                  <span role="status" aria-live="polite" className="tabular-nums">
-                    {prerenderReadiness && prerenderReadiness.cached > 0 && (
-                      <>
-                        {' · '}
-                        {prerenderReadiness.cached >= prerenderReadiness.total
-                          ? t('prerenderedAll')
-                          : t('prerendered', {
-                              percent: Math.floor(
-                                (prerenderReadiness.cached / prerenderReadiness.total) * 100,
-                              ),
-                            })}
-                      </>
-                    )}
-                  </span>
-                )}
               </p>
             )}
 

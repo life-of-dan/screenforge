@@ -31,10 +31,6 @@ interface FloatingToolbarMicProps {
   onToggle: () => void;
   onSelectMicDevice: (deviceId: string) => void;
   onOpenMicMenu: () => void;
-  /** Where its menu and tooltips open: below the pill when the toolbar is its own window. */
-  popSide?: 'top' | 'bottom';
-  /** False when the toolbar is its own window: it grows to fit instead. */
-  avoidCollisions?: boolean;
 }
 
 export const FloatingToolbarMic = ({
@@ -49,8 +45,6 @@ export const FloatingToolbarMic = ({
   onToggle,
   onSelectMicDevice,
   onOpenMicMenu,
-  popSide = 'top',
-  avoidCollisions = true,
 }: FloatingToolbarMicProps) => {
   const { t } = useTranslation('toolbar');
   const isIdle = recordState === 'idle';
@@ -74,6 +68,8 @@ export const FloatingToolbarMic = ({
             size="icon-sm"
             onClick={isIdle ? onToggle : undefined}
             disabled={micLocked}
+            aria-label={micEnabled ? t('micOff') : t('micOn')}
+            aria-pressed={micEnabled}
             className={`${toolbarButtonCls} cursor-pointer rounded-full transition-colors ${
               micEnabled
                 ? 'bg-[#1e1e22] text-sf-primary'
@@ -97,7 +93,7 @@ export const FloatingToolbarMic = ({
             )}
           </Button>
         </TooltipTrigger>
-        <TooltipContent side={popSide} avoidCollisions={avoidCollisions}>
+        <TooltipContent side="top">
           {tooltipLabel}
           {isIdle && systemAudioNotice && (
             <span className="mt-1 block max-w-60 text-xs text-sf-secondary">
@@ -122,20 +118,18 @@ export const FloatingToolbarMic = ({
                 variant="ghost"
                 size="icon-sm"
                 disabled={micLocked || micDevices.length === 0}
+                aria-label={t('micSource')}
                 className={`${toolbarButtonCls} px-1.5 text-sf-primary/80 hover:bg-[#1e1e22] hover:text-sf-primary`}
               >
                 <ChevronDown className="size-3.5" strokeWidth={2.25} />
               </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
-          <TooltipContent side={popSide} avoidCollisions={avoidCollisions}>
-            {t('micSource')}
-          </TooltipContent>
+          <TooltipContent side="top">{t('micSource')}</TooltipContent>
         </Tooltip>
 
         <DropdownMenuContent
-          side={popSide}
-          avoidCollisions={avoidCollisions}
+          side="top"
           sideOffset={10}
           align="center"
           className="min-w-55 max-h-56"

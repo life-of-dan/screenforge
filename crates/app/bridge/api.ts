@@ -5,7 +5,6 @@ import { libraryBridge } from './modules/library';
 import { presetsBridge } from './modules/presets';
 import { settingsBridge } from './modules/settings';
 import { exportBridge } from './modules/export';
-import { updaterBridge } from './modules/updater';
 import { ffmpegBridge } from './modules/ffmpeg';
 import { captionsBridge } from './modules/captions';
 import { teleprompterBridge } from './modules/teleprompter';
@@ -14,10 +13,6 @@ import { cameraPreviewBridge } from './modules/camera-preview';
 import { areaSelectorBridge } from './modules/area-selector';
 import { displayPickerBridge } from './modules/display-picker';
 import { importBridge } from './modules/import';
-import { directorBridge } from './modules/director';
-import { featuresBridge } from './modules/features';
-import { shareBridge } from './modules/share';
-import { whatsNewBridge } from './modules/whats-new';
 import { screenshotBridge } from './modules/screenshot';
 import { captureShortcutsBridge } from './modules/capture-shortcuts';
 import { onboardingBridge } from './modules/onboarding';
@@ -33,7 +28,6 @@ export const screenforgeBridge = {
   ...presetsBridge,
   ...settingsBridge,
   ...exportBridge,
-  ...updaterBridge,
   ...ffmpegBridge,
   ...captionsBridge,
   ...teleprompterBridge,
@@ -42,10 +36,6 @@ export const screenforgeBridge = {
   ...areaSelectorBridge,
   ...displayPickerBridge,
   ...importBridge,
-  ...directorBridge,
-  ...featuresBridge,
-  ...shareBridge,
-  ...whatsNewBridge,
   ...screenshotBridge,
   ...captureShortcutsBridge,
   ...onboardingBridge,

@@ -1,60 +1,7 @@
 import type { CaptureShortcutAction } from '../lib/captureShortcuts';
 
-export interface PreloadProgress {
-  task: string;
-  completed: number;
-  total: number;
-}
-
-export type StartupPermission = 'screen' | 'microphone' | 'camera' | 'accessibility';
-
-/** The permissions first-run onboarding asks for (macOS). */
-export type OnboardingPermission = 'screen' | 'accessibility';
-
-/** What the first-run window needs from the main process. */
-export type OnboardingState = {
-  platform: string;
-  /** Set when the window reopens after the quit and reopen Screen Recording needs. */
-  resumeStep: 'permissions' | null;
-};
-
-export type RequestableMediaPermission = 'microphone' | 'camera';
-export type StartupPermissionStatus =
-  | 'granted'
-  | 'not-determined'
-  | 'denied'
-  | 'restricted'
-  | 'unknown';
-
-export type StartupPermissionMap = Record<StartupPermission, StartupPermissionStatus>;
-
 // 'available' means a newer version exists that the user installs themselves
 // (Linux, where the app can't update itself).
-export type UpdaterStatus =
-  | 'disabled'
-  | 'idle'
-  | 'checking'
-  | 'available'
-  | 'downloading'
-  | 'downloaded'
-  | 'ready'
-  | 'error';
-
-export type UpdaterDisabledReason =
-  | 'not_packaged'
-  | 'unsupported'
-  | 'not_implemented'
-  | 'missing_feed';
-
-export interface UpdaterState {
-  currentVersion: string;
-  status: UpdaterStatus;
-  availableVersion?: string;
-  releaseNotes?: string;
-  reason?: UpdaterDisabledReason;
-  errorMessage?: string;
-}
-
 /**
  * Which pipeline captures the screen on this machine.
  * - native: ScreenCaptureKit (macOS 13+) or WGC (Windows) helper binary
@@ -64,15 +11,8 @@ export interface UpdaterState {
  */
 export type CaptureBackend = 'native' | 'ffmpeg-x11' | 'wayland-portal' | 'unsupported';
 
-/** Why system (desktop) audio can't be recorded alongside the screen here. */
-export type SystemAudioUnsupportedReason =
-  | 'macos-too-old'
-  | 'linux-not-supported'
-  | 'platform-not-supported';
-
-export type SystemAudioSupport =
-  | { supported: true }
-  | { supported: false; reason: SystemAudioUnsupportedReason };
+/** Whether what the computer plays can be recorded. */
+export type SystemAudioSupport = { supported: boolean };
 
 /** Why a recording had to stop on its own (sent to the toolbar). */
 export type RecordingSourceLostReason = 'display-removed';
@@ -117,13 +57,6 @@ export interface DisplayPickerTarget {
 export type ScreenshotCaptureKind = 'display' | 'window' | 'area';
 
 /** A rectangle picked in the area selector, in DIPs of the display it was drawn on. */
-/** Wayland: a still of the picked screen to draw an area on, as PNG bytes and its pixel size. */
-export interface AreaSelectorStillRequest {
-  png: Uint8Array;
-  width: number;
-  height: number;
-}
-
 export interface SelectedArea {
   x: number;
   y: number;
@@ -395,148 +328,10 @@ export type ExportQuality = 'fast' | 'balanced' | 'high';
 // Passed from main window → main process → hidden BrowserWindow so that
 // captureTimeline() runs in its own renderer process, off the UI thread.
 
-/** Serialisable snapshot of Zustand store fields read during export compositing. */
-export interface CaptureStoreSnapshot {
-  frame: unknown; // FrameSettings — typed as unknown to avoid importing renderer-only modules from electron
-  zoomClips: unknown[];
-  textClips: unknown[];
-  camera: ProjectCameraSettings;
-  keyboard: ProjectKeyboardSettings;
-  cursorEnabled: boolean;
-  cursorStyle: string; // CursorStyle — string union, kept as string to avoid renderer-only imports
-  cursorSize: number;
-  cursorClickEffect: string; // CursorClickEffect
-  cursorHalflife: number;
-  cursorMotionBlur: boolean;
-  cursorMaxTilt: number;
-  cursorHideWhenIdle: boolean;
-  cursorIdleHideSeconds: number;
-  cursorEffect: string; // CursorEffect
-  cursorClickShrink: boolean;
-  cursorColor: string;
-  cursorLabel: string;
-  captions?: CaptionSettings;
-  cameraClips: unknown[];
-  maskClips: unknown[];
-  motionClips?: unknown[]; // MotionClip[]
-}
-
-/** Parameters sent to the hidden export-worker BrowserWindow. */
-export interface CaptureWindowParams {
-  workspaceId: string;
-  jobId: string;
-  recording: RecordingResult;
-  mediaSegments: unknown[]; // MediaSegment[] — opaque to electron layer
-  frame: unknown; // FrameSettings
-  storeSnapshot: CaptureStoreSnapshot;
-  duration: number;
-  fps: number;
-  sourceFps: number;
-  targetWidth: number;
-  targetHeight: number;
-  format: ExportFormat;
-  quality: ExportQuality;
-  resolution: ExportResolution;
-  includeAudio: boolean;
-  cursor: { clickSound: string; clickSoundVolume: number };
-  /** Data URL of the user-picked custom wallpaper, if active. Session-only. */
-  customWallpaperDataUrl?: string | null;
-  musicClips?: import('../lib/timeline').MusicClip[];
-  /**
-   * Chunked export: render only the chunks missing from the cache ('export'),
-   * or fill the cache in the background without audio or output ('prerender').
-   */
-  chunking?: 'export' | 'prerender' | null;
-  /** Pre-render: the editor state version these params were built from. */
-  stateVersion?: number;
-  /** Pre-render: share of wall time spent rendering (see captureTimeline). */
-  dutyCycle?: number;
-  /**
-   * How edges are smoothed: 'msaa' multisamples the whole canvas; 'shader'
-   * renders without it and smooths the frame's corners in a shader and small
-   * shapes with MSAA of their own. Set by the main process from a feature flag.
-   */
-  edgeSmoothing?: EdgeSmoothing;
-}
-
 export type EdgeSmoothing = 'msaa' | 'shader';
 
-/** Result returned from the hidden export-worker BrowserWindow. */
-export interface CaptureWindowResult {
-  frameCount: number;
-  audioWavBuffer?: ArrayBuffer;
-  perfStats?: ExportCapturePerfStats;
-  /** Chunked capture: every chunk's key in timeline order, for joining. */
-  chunkKeys?: string[];
-  /** Chunked capture: how many chunks there are and how many were rendered. */
-  chunkStats?: ExportChunkStats;
-}
-
-export interface ExportChunkStats {
-  total: number;
-  rendered: number;
-}
-
-/** A chunk of the timeline, as the main process caches it. */
-export interface ExportChunkSpec {
-  key: string;
-  startFrame: number;
-  endFrame: number;
-}
-
-export interface ExportRunSpec {
-  startFrame: number;
-  endFrame: number;
-  chunks: ExportChunkSpec[];
-}
-
-/** Background pre-render progress, forwarded to the editor window. */
-export interface ExportPrerenderStatus {
-  phase: 'planned' | 'rendering' | 'done' | 'stopped' | 'failed';
-  total: number;
-  cached: number;
-  /** The editor's state version the plan was made for. */
-  stateVersion: number;
-}
-
-export interface ExportCapturePerfStats {
-  totalCaptureMs: number;
-  decodeWaitMs: number;
-  renderMs: number;
-  gpuSyncMs: number;
-  /** Waiting for the GPU to finish frames and copying them back to the CPU. */
-  readbackMs: number;
-  encodeMs: number;
-  encoderFlushMs: number;
-  writerBackpressureMs: number;
-  audioRenderMs: number;
-  /** Time a background prerender spent resting between batches (duty cycle). */
-  restMs: number;
-  batchCount: number;
-  yieldedFrameCount: number;
-  videoFrameCount: number;
-  blackFrameCount: number;
-  cameraFrameCount: number;
-}
-
 // Serialised form of WebCodecs VideoDecoderConfig — safe to transfer over IPC.
-export interface SerializedDecoderConfig {
-  codec: string;
-  codedWidth: number;
-  codedHeight: number;
-  displayAspectWidth?: number;
-  displayAspectHeight?: number;
-  description?: ArrayBuffer; // AVCC extra data for H.264 / VP9 codec private data
-}
-
 // A single encoded video chunk from VideoEncoder, serialised for IPC transfer.
-export interface SerializedChunk {
-  data: ArrayBuffer;
-  type: 'key' | 'delta';
-  timestamp: number; // microseconds
-  duration: number; // microseconds
-}
-
 export interface ExportSettings {
   quality: ExportQuality;
   format: ExportFormat;
@@ -546,17 +341,6 @@ export interface ExportSettings {
   audioBitrateKbps: 96 | 128 | 192 | 256 | 320;
   burnCaptions?: boolean;
   // crf and encoderPreset removed — video encoding is now handled by VideoEncoder
-}
-
-export interface ExportRequest {
-  jobId: string;
-  workspaceId: string;
-  // frameCount removed — FFmpeg no longer consumes a frame sequence
-  effectiveFps: number;
-  outputPath: string;
-  settings: ExportSettings;
-  /** Chunked export: join these cached chunks instead of the muxer's file. */
-  chunkKeys?: string[];
 }
 
 // 'capturing' = rVFC + VideoEncoder phase (renderer-side)
@@ -587,10 +371,6 @@ export interface NativeExportRequest {
   };
 }
 
-export interface ExportWorkspace {
-  workspaceId: string;
-}
-
 export interface ExportSourceInfo {
   fps: number | null;
   width: number | null;
@@ -605,9 +385,6 @@ export interface ExportRuntimeStats {
   memoryBytes?: number;
   sampledAt: number;
 }
-
-export type ToolbarLayout = 'overlay' | 'window';
-export type ToolbarViewportMode = 'compact' | 'expanded';
 
 /** Interactive region of the toolbar window, in window (CSS pixel) coordinates. */
 export interface ToolbarShapeRect {
@@ -723,134 +500,8 @@ export interface TextClip {
   animationOutDuration: number;
 }
 
-/** The feature flags, as the renderer sees them. */
-export interface FeatureFlags {
-  /** Screenforge Director sign-in, share links and their UI. */
-  directorSharing: boolean;
-  /** Chunked export, background prerendering and its progress in the top bar. */
-  chunkedExport: boolean;
-  /**
-   * Export renders without canvas MSAA: the frame's rounded corners are
-   * smoothed in a shader and small shapes get MSAA of their own. Faster.
-   */
-  fastExportEdges: boolean;
-  /** Updates come from the beta feed: releases before they reach everyone. */
-  betaUpdates: boolean;
-}
-
-/** The optional Director sign-in, as the app shows it. Never carries the token. */
-export type DirectorAccountState =
-  | { status: 'signed-out'; error?: 'expired' | 'failed' | 'disconnected' }
-  | { status: 'signing-in'; approveUrl: string }
-  | {
-      status: 'signed-in';
-      user: { id: string; email: string };
-      workspace: { id: string; name: string | null };
-      /** False where there's no OS keychain: signed in until Screenforge quits. */
-      remembered: boolean;
-    };
-
-/** Video types Director's share links accept. */
-export type ShareContentType = 'video/mp4' | 'video/webm';
-
-/** A project's share link as the library shows it. */
-export interface ProjectShareLink {
-  shareId: string;
-  title: string;
-  watchUrl: string | null;
-  /** ISO time; null means the link never expires (paid plans). */
-  expiresAt: string | null;
-  status: 'live' | 'expired' | 'removed';
-  sharedAt: string | null;
-  /** The Director account that shared it (`workspace:user`); absent on older records. */
-  account?: string;
-}
-
-/** An upload that stopped before it finished, kept so it can resume. */
-export interface PendingShareUpload {
-  shareId: string;
-  filePath: string;
-  sizeBytes: number;
-  mtimeMs: number;
-  projectId: string | null;
-  title: string;
-  durationS: number;
-  contentType: ShareContentType;
-  /** The Director account uploading it (`workspace:user`); absent on older records. */
-  account?: string;
-}
-
-/** A share Director hasn't yet confirmed deleting; retried under its own account. */
-export interface PendingShareDeletion {
-  shareId: string;
-  account: string | null;
-}
-
-export type ShareErrorCode =
-  | 'unsupported-format'
-  | 'file-missing'
-  | 'too-large'
-  | 'too-long'
-  | 'limit-reached'
-  | 'signed-out'
-  | 'interrupted'
-  | 'busy'
-  | 'not-found'
-  | 'failed';
-
-export interface ShareRequest {
-  filePath: string;
-  projectId: string | null;
-  title: string;
-  durationS: number;
-}
-
-/** The one share upload that can run at a time. */
-export type ShareJobState =
-  | { status: 'idle' }
-  | { status: 'preparing'; filePath: string; projectId: string | null }
-  | {
-      status: 'uploading';
-      filePath: string;
-      projectId: string | null;
-      uploadedBytes: number;
-      totalBytes: number;
-    }
-  | { status: 'finishing'; filePath: string; projectId: string | null }
-  | {
-      status: 'done';
-      filePath: string;
-      projectId: string | null;
-      link: ProjectShareLink;
-      copied: boolean;
-    }
-  | {
-      status: 'failed';
-      filePath: string;
-      projectId: string | null;
-      error: ShareErrorCode;
-      /** True when sharing the same file again picks up where it stopped. */
-      resumable: boolean;
-    };
-
-/** What the project library shows: each project's link, and uploads that stopped. */
-export interface ShareLibrary {
-  links: Record<string, ProjectShareLink>;
-  pending: Record<string, { fileName: string; sizeBytes: number }>;
-}
-
-/** Result of a library action (remove a link, discard an upload, ...). */
-export type ShareActionResult = { ok: true } | { ok: false; error: ShareErrorCode };
-
 /** 'screenshot-still': Wayland, drawing on a still of the screen picked in the share dialog. */
-export type AreaSelectorPurpose = 'record' | 'screenshot' | 'screenshot-still' | 'record-still';
-
-/** Wayland: the still an area is drawn on, and its size in pixels. */
-export interface AreaSelectorStill {
-  dataUrl: string;
-  width: number;
-  height: number;
-}
+export type AreaSelectorPurpose = 'record' | 'screenshot';
 
 /** Global capture shortcuts that registered, as accelerators; one another app holds is missing. */
 export type RegisteredCaptureShortcuts = Partial<Record<CaptureShortcutAction, string>>;
@@ -931,23 +582,8 @@ export interface LiveEditsApi {
 }
 
 export interface ScreenforgeAPI {
-  onPreloadProgress: (cb: (p: PreloadProgress) => void) => () => void;
-  onUpdaterStateChanged: (cb: (state: UpdaterState) => void) => () => void;
-  getUpdaterState: () => Promise<UpdaterState>;
-  checkForUpdatesNow: () => Promise<UpdaterState>;
   getAppVersion: () => Promise<string>;
-  prepareRecordingStartPermissions: () => Promise<void>;
-  /** Screen access only (no Accessibility), for screenshots. */
-  prepareScreenshotPermissions: () => Promise<void>;
-  getStartupPermissionStatuses: () => Promise<StartupPermissionMap>;
-  requestScreenAccess: () => Promise<StartupPermissionStatus>;
-  requestMediaAccess: (permission: RequestableMediaPermission) => Promise<StartupPermissionStatus>;
-  getLogFilePath: () => Promise<string>;
-  readLogFile: () => Promise<string>;
   writeDiagnosticLog: (scope: string, payload?: unknown) => void;
-  restartToApplyUpdate: () => Promise<void>;
-  relaunchApp: () => void;
-  openSystemSettings: (permission: StartupPermission) => void;
   getSources: () => Promise<DesktopSource[]>;
   /** The attached displays, in OS order. Cheap: it captures nothing. */
   getDisplays: () => Promise<DisplayInfo[]>;
@@ -963,23 +599,8 @@ export interface ScreenforgeAPI {
   /** Display picker overlay: picks this overlay's monitor, or the one with that number. */
   confirmDisplayPick: (number?: number) => Promise<void>;
   cancelDisplayPick: () => void;
-  /** Wayland: what the next screen-share dialog asks for, a screen or a window. */
-  setShareKind: (kind: 'screen' | 'window') => Promise<void>;
-  pickScreen: () => Promise<'picked' | 'cancelled' | 'unavailable'>;
-  screenStill: () => Promise<AreaSelectorStillRequest>;
-  endShare: () => Promise<void>;
-  onShareEnded: (cb: () => void) => () => void;
-  startRecording: (
-    sourceId: string,
-    cropArea?: SelectedArea | null,
-    options?: { rendererCapture?: boolean },
-  ) => Promise<void>;
-  getCaptureBackend: () => Promise<CaptureBackend>;
-  stopRecording: (rendererCapture?: {
-    webmPath: string;
-    width?: number;
-    height?: number;
-  }) => Promise<{
+  startRecording: (sourceId: string, cropArea?: SelectedArea | null) => Promise<void>;
+  stopRecording: () => Promise<{
     mouseData: CursorEvent[];
     startTime: number;
     stopTime: number;
@@ -989,15 +610,12 @@ export interface ScreenforgeAPI {
     hasEmbeddedAudio: boolean;
     filePath: string;
     areaCrop?: AreaCrop;
-    /** Rust app only: the camera's recording. */
+    /** The camera's recording. */
     cameraPath?: string | null;
   }>;
   pauseRecording: () => void;
   resumeRecording: () => void;
-  saveRecording: (buffer: ArrayBuffer) => Promise<string>;
-  saveAudioCapture: (buffer: ArrayBuffer) => Promise<string>;
-  saveCameraCapture: (buffer: ArrayBuffer) => Promise<string>;
-  mergeAudio: (videoPath: string, audioPath: string) => Promise<string>;
+  discardRecording: () => Promise<void>;
   recordingFinished: (data: RecordingResult) => void;
   recordingFailed: (message: string) => void;
   recordingProcessing: () => void;
@@ -1023,56 +641,17 @@ export interface ScreenforgeAPI {
   importVideoForInsert: () => Promise<RecordingResult | null>;
   onImportTriggeredFromTray: (cb: (result: RecordingResult) => void) => () => void;
   deleteProject: (id: string) => Promise<void>;
-  /** The feature flags (SCREENFORGE_FEATURE_* variables). */
-  getFeatureFlags: () => Promise<FeatureFlags>;
-  onFeatureFlagsChanged: (cb: (flags: FeatureFlags) => void) => () => void;
-  /** First-run window only: the platform, and the step to reopen at after a relaunch. */
-  getOnboardingState: () => Promise<OnboardingState>;
-  /** Saved right before the quit and reopen that Screen Recording needs. */
-  setOnboardingResumeStep: (step: 'permissions') => Promise<void>;
-  /** Shows macOS's own prompt; asking again for Accessibility opens System Settings. */
-  requestOnboardingPermission: (
-    permission: OnboardingPermission,
-  ) => Promise<StartupPermissionStatus>;
   resizeOnboardingWindow: (height: number) => void;
   /** Closes the first-run window and opens the recording toolbar or the editor. */
   finishOnboarding: (outcome: 'record' | 'editor') => void;
-  getDirectorAccount: () => Promise<DirectorAccountState>;
-  /** Opens Director's approval page; resolves once signed in, cancelled or expired. */
-  signInToDirector: () => Promise<void>;
-  cancelDirectorSignIn: () => Promise<void>;
-  signOutOfDirector: () => Promise<void>;
-  onDirectorAccountChanged: (cb: (state: DirectorAccountState) => void) => () => void;
-  /** Uploads an exported mp4/webm to Director and copies its link (needs the sign-in). */
-  shareVideo: (request: ShareRequest) => Promise<ShareJobState>;
-  cancelShare: () => Promise<void>;
-  getShareState: () => Promise<ShareJobState>;
-  onShareStateChanged: (cb: (state: ShareJobState) => void) => () => void;
-  /** True when sharing this file again resumes an interrupted upload. */
-  canResumeShare: (filePath: string) => Promise<boolean>;
-  getShareLibrary: () => Promise<ShareLibrary>;
-  /** Brings link status and expiry up to date from Director. */
-  refreshShareLibrary: () => Promise<ShareLibrary>;
-  onShareLibraryChanged: (cb: (library: ShareLibrary) => void) => () => void;
-  removeShareLink: (projectId: string) => Promise<ShareActionResult>;
-  copyShareLink: (projectId: string) => Promise<boolean>;
-  resumeProjectShare: (projectId: string) => Promise<ShareJobState>;
-  discardProjectShare: (projectId: string) => Promise<ShareActionResult>;
   /** Main window startup only: whether to open "What's new". Marks the running version as seen. */
   consumeWhatsNewOnLaunch: () => Promise<{
     show: boolean;
     sinceVersion: string | null;
     currentVersion: string;
   }>;
-  getSettings: () => Promise<{
-    language: string;
-    /** "Get early updates"; absent until set. */
-    earlyUpdates?: boolean;
-  }>;
-  saveSettings: (patch: { language?: string; earlyUpdates?: boolean }) => Promise<{
-    language: string;
-  }>;
-  startExport: (request: ExportRequest) => Promise<ExportResult>;
+  getSettings: () => Promise<{ language: string }>;
+  saveSettings: (patch: { language?: string }) => Promise<{ language: string }>;
   cancelExport: (jobId: string) => Promise<void>;
   pickExportPath: (
     defaultName: string,
@@ -1086,48 +665,10 @@ export interface ScreenforgeAPI {
   ) => Promise<string>;
   revealExportInFolder: (filePath: string) => Promise<void>;
   onExportProgress: (cb: (progress: ExportProgress) => void) => () => void;
-  createExportWorkspace: (jobId: string) => Promise<ExportWorkspace>;
-  /** Initialise the muxer for this workspace. Call before sending chunks. */
-  initMuxer: (
-    workspaceId: string,
-    format: ExportFormat,
-    decoderConfig: SerializedDecoderConfig | null,
-    width: number,
-    height: number,
-    fps: number,
-  ) => Promise<void>;
-  /** Stream a batch of encoded video chunks to the muxer. Transferable. */
-  writeEncodedChunks: (workspaceId: string, chunks: SerializedChunk[]) => Promise<void>;
-  writeExportAudio: (workspaceId: string, buffer: ArrayBuffer) => Promise<string>;
-  cleanupExportWorkspace: (workspaceId: string) => Promise<void>;
   probeExportSource: (filePath: string) => Promise<ExportSourceInfo>;
   getExportStats: (jobId?: string) => Promise<ExportRuntimeStats>;
   checkFileExists: (filePath: string) => Promise<boolean>;
-  // ── Hidden-window capture ─────────────────────────────────────────────────
-  /** Offload captureTimeline() to a hidden BrowserWindow so the UI never blocks. */
-  runCapture: (params: CaptureWindowParams) => Promise<CaptureWindowResult>;
-  /** Main window: subscribe to rendering progress forwarded from the hidden window. */
-  onCaptureProgress: (cb: (value: number) => void) => () => void;
-  /** Hidden window: push a rendering progress value to the main process. */
-  notifyCaptureProgress: (value: number) => void;
-  /** Hidden window: signal successful capture completion. */
-  notifyCaptureDone: (result: CaptureWindowResult) => void;
-  /** Hidden window: signal capture failure. */
-  notifyCaptureError: (message: string) => void;
-  /** Hidden window: signal to main process that the renderer is ready to receive params. */
-  notifyCaptureReady: () => void;
-  /** Hidden window: subscribe to capture params sent by the main process after load. */
-  onCaptureParams: (cb: (params: CaptureWindowParams) => void) => () => void;
-  /** Hidden window: subscribe to abort signals from the main process. */
-  onCaptureAbort: (cb: () => void) => () => void;
-  /** Editor: the background pre-render's pace (duty cycle, 0–1]. */
-  setExportPrerenderPace: (dutyCycle: number) => void;
-  /** Hidden pre-render window: subscribe to pace changes from the editor. */
-  onPrerenderPace: (cb: (dutyCycle: number) => void) => () => void;
   checkFFmpegStatus: () => Promise<{ available: boolean }>;
-  installFFmpeg: () => void;
-  onInstallProgress: (cb: (progress: { downloaded: number; total: number }) => void) => () => void;
-  onInstallDone: (cb: (result: { success: boolean; error?: string }) => void) => () => void;
   transcribeAudio: (
     videoPath: string,
     model: WhisperModel,
@@ -1138,42 +679,34 @@ export interface ScreenforgeAPI {
   ) => () => void;
   cancelTranscription: () => void;
   getWhisperModelStatus: (model: WhisperModel) => Promise<{ cached: boolean }>;
-  exportSrtFile: (content: string, defaultName: string) => Promise<string | null>;
   saveMusic: (
     srcPath: string,
     projectId: string,
   ) => Promise<{ filePath: string; duration: number }>;
   getPathForFile: (file: File) => string;
-  /** Rust app only: where its media server serves local files from. */
-  mediaBase?: string;
-  /** Rust app only: microphones and cameras, recorded by the app itself instead of the page. */
-  nativeDevices?: NativeDevices;
-  /** Rust app only: pick a window by pointing at it. Its source id, or null when cancelled. */
-  pickWindow?: () => Promise<string | null>;
-  /** Rust app only: for the overlays `pickWindow` opens. */
-  windowPicker?: WindowPickerApi;
-  /** Rust app only: the camera's picture after number `seen`, once there is one. */
-  cameraPicture?: (seen: number) => Promise<{ number: number; jpeg: string } | null>;
-  /** Rust app only: the pause shortcut was pressed. */
-  onPauseRequested?: (cb: () => void) => () => void;
-  /** Rust app only: edits that another program, such as Claude, makes of the open project. */
-  liveEdits?: LiveEditsApi;
-  /** Rust app only: smaller copies of large recordings, to edit with. */
-  previewCopies?: PreviewCopiesApi;
-  /** Rust app only: draws a frame as an export would, as large as it was recorded. */
-  renderFrame?: (project: NativeExportRequest['project'], time: number) => Promise<RenderedFrame>;
-  /** Rust app only: draws and writes the video. Reports through onExportProgress. */
-  renderProject?: (request: NativeExportRequest) => Promise<ExportResult>;
-  openCameraPreview: (deviceId: string | null) => void;
+  /** Where the media server serves local files from. */
+  mediaBase: string;
+  /** Microphones and cameras, which the app records. */
+  nativeDevices: NativeDevices;
+  /** Pick a window by pointing at it. Its source id, or null when cancelled. */
+  pickWindow: () => Promise<string | null>;
+  /** For the overlays `pickWindow` opens. */
+  windowPicker: WindowPickerApi;
+  /** The camera's picture after number `seen`, once there is one. */
+  cameraPicture: (seen: number) => Promise<{ number: number; jpeg: string } | null>;
+  /** The pause shortcut was pressed. */
+  onPauseRequested: (cb: () => void) => () => void;
+  /** Edits that another program, such as Claude, makes of the open project. */
+  liveEdits: LiveEditsApi;
+  /** Smaller copies of large recordings, to edit with. */
+  previewCopies: PreviewCopiesApi;
+  /** Draws a frame as an export would, as large as it was recorded. */
+  renderFrame: (project: NativeExportRequest['project'], time: number) => Promise<RenderedFrame>;
+  /** Draws and writes the video. Reports through onExportProgress. */
+  renderProject: (request: NativeExportRequest) => Promise<ExportResult>;
   closeCameraPreview: () => void;
-  getCameraPreviewDeviceId: () => Promise<string | null>;
   setToolbarMouseInteractivity: (interactive: boolean) => void;
   setToolbarShape: (rects: ToolbarShapeRect[]) => void;
-  setToolbarViewport: (mode: ToolbarViewportMode) => void;
-  /** How the toolbar's window is laid out (see electron/modules/app/toolbar-layout.ts). */
-  getToolbarLayout: () => Promise<ToolbarLayout>;
-  /** 'window' layout: size the toolbar window to its content (pill plus any open menu). */
-  setToolbarSize: (size: { width: number; height: number }) => void;
   focusWindow: (target: WindowFocusTarget) => void;
   showMain: () => void;
   showToolbar: () => void;
@@ -1188,7 +721,6 @@ export interface ScreenforgeAPI {
   takeScreenshot: () => Promise<void>;
   onScreenshotCaptured: (cb: (capture: ScreenshotCaptureData) => void) => () => void;
   minimizeToDock: () => void;
-  quitApp: () => void;
   toggleTeleprompter: () => void;
   closeTeleprompter: () => void;
   onTeleprompterReady: (cb: () => void) => () => void;
@@ -1215,8 +747,6 @@ export interface ScreenforgeAPI {
     height: number;
   }) => Promise<void>;
   cancelAreaSelection: () => void;
-  /** Wayland: the still the open area selector draws on, if any. */
-  getAreaSelectorStill: () => Promise<AreaSelectorStill | null>;
   /**
    * `purpose` picks the confirm button: record (default) or take a screenshot. It opens on the
    * display with `displayId` (picked on its overlay), else on the main display.
@@ -1225,8 +755,6 @@ export interface ScreenforgeAPI {
     purpose?: AreaSelectorPurpose,
     displayId?: number | null,
   ) => Promise<SelectedArea | null>;
-  /** Wayland: draw a recording area on a still of the screen picked in the share dialog. */
-  selectAreaOnStill: (still: AreaSelectorStillRequest) => Promise<SelectedArea | null>;
   getCaptureShortcuts: () => Promise<RegisteredCaptureShortcuts>;
   /** The record shortcut asks an open toolbar to switch back to Video. */
   onVideoModeRequested: (cb: () => void) => () => void;

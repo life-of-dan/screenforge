@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use screenforge_hypr::Rect;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::atomic::Ordering;
 use tauri::Manager;
 
@@ -107,10 +107,6 @@ pub fn come_back(context: &Context) -> Result<()> {
         apply(context)?;
     }
     Ok(())
-}
-
-pub fn layout(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!("overlay"))
 }
 
 /// Where in its window the toolbar is.

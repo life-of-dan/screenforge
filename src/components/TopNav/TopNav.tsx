@@ -14,20 +14,12 @@ import {
   PopoverTrigger,
   Spinner,
 } from '../../lib/ui';
-import { useUpdaterState } from '../../hooks/useUpdaterState';
 import { useVideoExport } from '../../hooks/useVideoExport';
-import { useExportPrerender } from '../../hooks/useExportPrerender';
 import { useStore } from '../../store';
 import type { ExportSettings } from '../../types';
 import ExportModal from '../ExportModal';
-import { ShareBackgroundToasts } from '../Share/ShareBackgroundToasts';
-import { useFeatureFlags } from '../../hooks/useFeatureFlags';
-import { useShareJob } from '../../hooks/useShareJob';
-import { EDITOR_SIDEBAR_WIDTH_CLASS } from '../layout';
 import { useProjectPersistence } from '../ProjectPersistenceProvider';
 import { ActivityIndicator } from './_components/ActivityIndicator';
-import { PrerenderIndicator } from './_components/PrerenderIndicator';
-import { UpdateReadyPrompt } from './_components/UpdateReadyPrompt';
 import { CanvasRatioDropdown } from './_components/CanvasRatioDropdown';
 import { StylesDropdown } from './_components/StylesDropdown';
 import { KofiModal } from '../WidgetLibrary/_components/KofiModal';
@@ -126,16 +118,10 @@ const TitlePopoverBody = ({
 export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void }) => {
   const { t } = useTranslation('topnav');
   const [exportOpen, setExportOpen] = useState(false);
-  const { directorSharing, chunkedExport } = useFeatureFlags();
   const [milestoneKofiOpen, setMilestoneKofiOpen] = useState(false);
   const [milestoneNumber, setMilestoneNumber] = useState(1);
-  // Shown once the export window closes, so it never covers the share link.
+  // Shown once the export window closes, so it never covers it.
   const pendingMilestoneRef = useRef<number | null>(null);
-  const shareJob = useShareJob();
-  const { t: tExport } = useTranslation('export');
-  const [isApplyingUpdate, setIsApplyingUpdate] = useState(false);
-  const [isCheckingForUpdate, setIsCheckingForUpdate] = useState(false);
-  const updaterState = useUpdaterState();
   const {
     state: exportState,
     runExport,
@@ -143,11 +129,8 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
     reset: resetExport,
     isExporting,
   } = useVideoExport();
-  // Pre-render the export's chunks while the editor sits idle.
-  useExportPrerender(chunkedExport);
   const {
     closeTitleEditor,
-    flushPendingSave,
     isSaving,
     isTitleRequired,
     openTitleEditor,
@@ -168,14 +151,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
     .filter((project) => project.id !== currentProjectId)
     .map((project) => project.name);
 
-  const showUpdaterActivity = isCheckingForUpdate || updaterState?.status === 'downloading';
-  const updaterActivityLabel =
-    updaterState?.status === 'downloading'
-      ? t('downloadingUpdate')
-      : isCheckingForUpdate
-        ? t('checkingUpdates')
-        : null;
-
   const handleTitleOpenChange = (open: boolean) => {
     if (open) {
       openTitleEditor();
@@ -189,7 +164,7 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
     try {
       await runExport(outputPath, settings);
       new Notification('Export complete', { body: `${recordingName} exported successfully` });
-      // The export window stays open on its done view: where the file went, and Share link.
+      // The export window stays open on its done view: where the file went.
 
       const count = incrementExportCount();
       if (count % MILESTONE_EXPORT_COUNT === 0) {
@@ -202,60 +177,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
       } else {
         toast.error(message);
       }
-    }
-  };
-
-  const handleApplyUpdate = async (): Promise<boolean> => {
-    if (isApplyingUpdate) {
-      return false;
-    }
-
-    setIsApplyingUpdate(true);
-
-    try {
-      const didFlush = await flushPendingSave();
-      if (!didFlush) {
-        if (isTitleRequired) {
-          openTitleEditor();
-          toast.error(t('toast_nameBeforeUpdate'));
-        } else {
-          toast.error(t('toast_saveFailed'));
-        }
-        return false;
-      }
-
-      await window.screenforge.restartToApplyUpdate();
-      return true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not install the update.';
-      toast.error(message);
-      return false;
-    } finally {
-      setIsApplyingUpdate(false);
-    }
-  };
-
-  const handleCheckForUpdates = async (): Promise<void> => {
-    if (isCheckingForUpdate) {
-      return;
-    }
-
-    setIsCheckingForUpdate(true);
-
-    try {
-      const nextState = await window.screenforge.checkForUpdatesNow();
-      if (nextState.status === 'idle') {
-        toast.success(t('toast_upToDate'));
-      } else if (nextState.status === 'disabled') {
-        toast(t('toast_autoUpdateUnavailable'));
-      } else if (nextState.status === 'error') {
-        toast.error(nextState.errorMessage ?? t('toast_updateCheckFailed'));
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : t('toast_updateCheckFailed');
-      toast.error(message);
-    } finally {
-      setIsCheckingForUpdate(false);
     }
   };
 
@@ -364,19 +285,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
             {recordingResult && !isTitleRequired && (
               <ActivityIndicator label={t('autosaving')} visible={isSaving} />
             )}
-            {showUpdaterActivity && (
-              <ActivityIndicator
-                label={updaterActivityLabel ?? ''}
-                minWidthClassName="min-w-[196px]"
-              />
-            )}
-            <UpdateReadyPrompt
-              state={updaterState}
-              isApplying={isApplyingUpdate}
-              isChecking={isCheckingForUpdate}
-              onApply={handleApplyUpdate}
-              onCheckNow={handleCheckForUpdates}
-            />
             {isExporting && (
               <Button
                 variant="secondary"
@@ -391,12 +299,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
                 </span>
               </Button>
             )}
-            {/* One loader at a time: autosave and update activity come first. */}
-            {chunkedExport &&
-              recordingResult &&
-              !isExporting &&
-              !isSaving &&
-              !showUpdaterActivity && <PrerenderIndicator />}
             <CanvasRatioDropdown />
             <Button
               size="sm"
@@ -421,14 +323,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
           } else {
             resetExport();
           }
-          if (
-            directorSharing &&
-            (shareJob.status === 'preparing' ||
-              shareJob.status === 'uploading' ||
-              shareJob.status === 'finishing')
-          ) {
-            toast(tExport('share_backgroundUploading'));
-          }
           const milestone = pendingMilestoneRef.current;
           if (milestone !== null) {
             pendingMilestoneRef.current = null;
@@ -440,14 +334,6 @@ export const TopNav = ({ onOpenFFmpegSetup }: { onOpenFFmpegSetup: () => void })
         onExport={handleExport}
         onOpenFFmpegSetup={onOpenFFmpegSetup}
       />
-
-      {directorSharing && (
-        <ShareBackgroundToasts
-          shownFilePath={
-            exportOpen && exportState.status === 'success' ? exportState.outputPath : null
-          }
-        />
-      )}
 
       <KofiModal
         open={milestoneKofiOpen}

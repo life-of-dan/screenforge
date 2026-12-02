@@ -7,7 +7,6 @@ import {
 } from '../ipc';
 import type {
   AreaCrop,
-  CaptureBackend,
   ConcatRecordingsOptions,
   CursorEvent,
   RecordingArea,
@@ -19,12 +18,11 @@ import type {
 } from 'src/types';
 
 export const recordingBridge = {
-  startRecording: createInvokeBridge<
-    [string, SelectedArea | null | undefined, { rendererCapture?: boolean }?],
-    void
-  >(CH.recording.START),
+  startRecording: createInvokeBridge<[string, SelectedArea | null | undefined], void>(
+    CH.recording.START,
+  ),
   stopRecording: createInvokeBridge<
-    [rendererCapture?: { webmPath: string; width?: number; height?: number }],
+    [],
     {
       mouseData: CursorEvent[];
       startTime: number;
@@ -38,23 +36,18 @@ export const recordingBridge = {
       cameraPath?: string | null;
     }
   >(CH.recording.STOP),
-  getCaptureBackend: createInvokeBridge<[], CaptureBackend>(CH.recording.GET_BACKEND),
   getSystemAudioSupport: createInvokeBridge<[], SystemAudioSupport>(
     CH.recording.GET_SYSTEM_AUDIO_SUPPORT,
   ),
   pauseRecording: createSendBridge<[]>(CH.recording.PAUSE),
   resumeRecording: createSendBridge<[]>(CH.recording.RESUME),
   discardRecording: createInvokeBridge<[], void>(CH.recording.DISCARD),
-  saveRecording: createInvokeBridge<[ArrayBuffer], string>(CH.recording.SAVE),
-  saveAudioCapture: createInvokeBridge<[ArrayBuffer], string>(CH.recording.SAVE_AUDIO),
-  saveCameraCapture: createInvokeBridge<[ArrayBuffer], string>(CH.recording.SAVE_CAMERA),
-  mergeAudio: createInvokeBridge<[string, string], string>(CH.recording.MERGE_AUDIO),
   recordingFinished: createSendBridge<[RecordingResult]>(CH.recording.FINISHED),
   recordingFailed: createSendBridge<[string]>(CH.recording.FAILED),
   recordingProcessing: createSendBridge<[]>(CH.recording.PROCESSING),
   onRecordingProcessing: createVoidSubscription(CH.recording.PROCESSING),
 
-  /** Linux only: hides the toolbar window so it doesn't appear in the recording. No-op on other platforms. */
+  /** A recording is under way: the toolbar leaves the monitor that is recorded. */
   hideToolbar: createSendBridge<[]>(CH.recording.HIDE_TOOLBAR),
   onRecordingLoad: createSubscription<RecordingResult>(CH.recording.LOAD),
   onRecordingFailed: createSubscription<string>(CH.recording.FAILED),

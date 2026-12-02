@@ -1,7 +1,5 @@
 import type common from './locales/en/common.json';
-import type splash from './locales/en/splash.json';
 import type topnav from './locales/en/topnav.json';
-import type update from './locales/en/update.json';
 import type exportNs from './locales/en/export.json';
 import type ffmpeg from './locales/en/ffmpeg.json';
 import type recordings from './locales/en/recordings.json';
@@ -30,9 +28,7 @@ declare module 'i18next' {
     defaultNS: 'common';
     resources: {
       common: typeof common;
-      splash: typeof splash;
       topnav: typeof topnav;
-      update: typeof update;
       export: typeof exportNs;
       ffmpeg: typeof ffmpeg;
       recordings: typeof recordings;

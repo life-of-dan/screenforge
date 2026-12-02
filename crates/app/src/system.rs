@@ -8,57 +8,8 @@ use crate::call::Call;
 use crate::projects;
 use crate::router::Context;
 
-/// Channels whose work Linux does not need.
-pub fn nothing(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(Value::Null)
-}
-
-pub fn no(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!(false))
-}
-
-pub fn granted(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!("granted"))
-}
-
-pub fn permissions(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({
-        "screen": "granted", "microphone": "granted", "camera": "granted",
-        "accessibility": "granted"
-    }))
-}
-
 pub fn no_shortcuts(_context: &Context, _call: &Call) -> Result<Value> {
     Ok(json!({}))
-}
-
-pub fn signed_out(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({ "status": "signed-out" }))
-}
-
-pub fn no_share(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({ "status": "idle" }))
-}
-
-pub fn no_shares(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({ "links": {}, "pending": {} }))
-}
-
-/// The package manager updates it.
-pub fn updater(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({
-        "currentVersion": env!("CARGO_PKG_VERSION"),
-        "status": "disabled",
-        "reason": "unsupported",
-    }))
-}
-
-/// Flags guard what this app does not have.
-pub fn features(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!({
-        "directorSharing": false, "chunkedExport": false, "fastExportEdges": false,
-        "betaUpdates": false
-    }))
 }
 
 pub fn ffmpeg_status(_context: &Context, _call: &Call) -> Result<Value> {
@@ -71,14 +22,6 @@ pub fn version(_context: &Context, _call: &Call) -> Result<Value> {
 
 pub fn launch(context: &Context, _call: &Call) -> Result<Value> {
     Ok(projects::launch(context))
-}
-
-pub fn log_path(context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!(context.state.log.path()))
-}
-
-pub fn read_log(context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!(context.state.log.tail(300)))
 }
 
 pub fn write_log(context: &Context, call: &Call) -> Result<Value> {
@@ -132,15 +75,6 @@ pub fn open_url(context: &Context, call: &Call) -> Result<Value> {
 
 fn is_web_or_mail(url: &str) -> bool {
     tauri::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "https" | "http" | "mailto"))
-}
-
-pub fn quit(context: &Context, _call: &Call) -> Result<Value> {
-    context.app.exit(0);
-    Ok(Value::Null)
-}
-
-pub fn relaunch(context: &Context, _call: &Call) -> Result<Value> {
-    context.app.restart();
 }
 
 #[cfg(test)]

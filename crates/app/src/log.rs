@@ -25,10 +25,6 @@ impl Log {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn info(&self, text: &str) {
         self.write("info", text);
     }
@@ -56,14 +52,6 @@ impl Log {
             let _ = writeln!(file, "[{}] [{level}] {text}", timestamp());
         }
     }
-
-    /// The last lines, without needing the whole file in memory for long.
-    pub fn tail(&self, lines: usize) -> String {
-        let text = std::fs::read(&self.path).unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
-        let all: Vec<_> = text.lines().collect();
-        all[all.len().saturating_sub(lines)..].join("\n")
-    }
 }
 
 fn append(path: &Path) -> Option<File> {
@@ -75,16 +63,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_its_last_lines_and_starts_over_when_it_is_long() {
+    fn has_a_line_for_each_and_starts_over_when_it_is_long() {
         let dir = tempfile::tempdir().unwrap();
         let log = Log::open(dir.path());
         log.info("one");
         log.info("two\nlines");
-        assert!(log.tail(1).ends_with("[info] two\\nlines"));
-        assert_eq!(log.tail(10).lines().count(), 2);
+        let lines = || {
+            let text = std::fs::read_to_string(dir.path().join("screenforge.log")).unwrap();
+            text.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert!(lines()[1].ends_with("[info] two\\nlines"));
+        assert_eq!(lines().len(), 2);
         log.info(&"x".repeat(LIMIT as usize));
         log.info("after");
-        assert_eq!(log.tail(10).lines().count(), 1);
+        assert_eq!(lines().len(), 1);
         assert!(dir.path().join("screenforge.old.log").exists());
     }
 }

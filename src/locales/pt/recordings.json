@@ -75,22 +75,5 @@
   "scenes_recorded": "Gravado",
   "scenes_markDone": "Marcar como feito",
   "scenes_prevScene": "Cena anterior",
-  "scenes_nextScene": "Próxima cena",
-  "link_expires": "Expira em {{date}}",
-  "link_neverExpires": "Nunca expira",
-  "link_expired": "Link expirado",
-  "link_removed": "Link removido",
-  "link_copy": "Copiar link",
-  "link_copied": "Link copiado",
-  "link_remove": "Remover link",
-  "link_removeTitle": "Remover o link de compartilhamento?",
-  "link_removeDesc": "Quem tiver o link de \"{{name}}\" não poderá mais assisti-lo.",
-  "link_removeConfirm": "Remover link",
-  "link_removeFailed": "Não foi possível remover o link. Tente novamente.",
-  "link_removeFailed_signedOut": "Entre novamente no Screenforge Director para remover este link.",
-  "link_uploading": "Enviando {{percent}}%",
-  "link_paused": "Envio pausado",
-  "link_resume": "Retomar",
-  "link_discard": "Descartar",
-  "link_discardFailed": "Não foi possível descartar o envio. Tente novamente."
+  "scenes_nextScene": "Próxima cena"
 }

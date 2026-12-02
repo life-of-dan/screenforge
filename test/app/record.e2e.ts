@@ -132,9 +132,11 @@ async function tryIt(main: Page, pattern: () => ChildProcess): Promise<void> {
        kind: still.kind, width: still.width, height: still.height, bytes: still.png.length,
        title: still.windowTitle ?? null })); 0`,
   );
+  const screens = await main.run<{ id: string }[]>('window.screenforge.getSources()');
   check(
     'recording is there',
-    (await main.run('window.screenforge.getCaptureBackend()')) === 'native',
+    screens.some((source) => source.id.startsWith('screen')),
+    screens,
   );
 
   // ── The toolbar ──────────────────────────────────────────────────────────

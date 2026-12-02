@@ -1,13 +1,12 @@
 import { CH } from '../channels';
 import { createInvokeBridge } from '../ipc';
-import type { OnboardingRecord } from 'src/lib/onboarding/decision';
 
 export interface AppSettings {
   language: string;
   /** Version whose release notes were last offered in "What's new"; absent before the first check. */
   lastSeenVersion?: string;
-  /** First-run onboarding: done, or the step to reopen at; absent before it first ran. */
-  onboarding?: OnboardingRecord;
+  /** Whether the first start's window is done with; absent before it first ran. */
+  onboarding?: { completed: boolean };
 }
 
 export const settingsBridge = {

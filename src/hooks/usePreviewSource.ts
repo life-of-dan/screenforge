@@ -2,8 +2,8 @@ import * as React from 'react';
 import { createScreenforgeFileUrl } from 'src/lib/screenforge-url';
 
 /**
- * Where the preview plays a recording from. The Rust app makes smaller copies of large ones, which a
- * webview can keep up with; the preview moves over to one when it is there and nothing is playing.
+ * Where the preview plays a recording from. The app makes smaller copies of large ones, which a webview
+ * can keep up with; the preview moves over to one when it is there and nothing is playing.
  */
 export function usePreviewSource(
   recording: string | undefined,
@@ -16,7 +16,7 @@ export function usePreviewSource(
   const brokenRef = React.useRef(new Set<string>());
 
   React.useEffect(() => {
-    if (!copies || !recording) {
+    if (!recording) {
       return;
     }
     let isOver = false;
@@ -50,7 +50,7 @@ export function usePreviewSource(
     };
   }, [copies, recording, videoRef]);
 
-  const file = copies ? (shown?.recording === recording ? shown?.file : undefined) : recording;
+  const file = shown?.recording === recording ? shown?.file : undefined;
 
   React.useEffect(() => {
     const video = videoRef.current;

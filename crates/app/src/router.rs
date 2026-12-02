@@ -36,44 +36,26 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("app:drag-window", notes::drag),
     ("app:focus-window", sources::focus),
     ("app:get-app-version", system::version),
-    ("app:get-log-file-path", system::log_path),
-    ("app:get-startup-permission-statuses", system::permissions),
-    ("app:get-toolbar-layout", toolbar::layout),
     ("app:minimize-to-dock", toolbar::put_away),
     ("app:open-external-url", system::open_url),
-    // Linux has none of these: they ask macOS and Windows for permissions.
-    ("app:open-system-settings", system::nothing),
-    ("app:prepare-recording-start-permissions", system::nothing),
-    ("app:prepare-screenshot-permissions", system::nothing),
-    ("app:quit", system::quit),
-    ("app:read-log-file", system::read_log),
-    ("app:relaunch", system::relaunch),
-    ("app:request-media-access", system::granted),
-    ("app:request-screen-access", system::granted),
     ("app:save-screenshot", files::save_screenshot),
     (
         "app:set-toolbar-mouse-interactivity",
         toolbar::set_interactive,
     ),
     ("app:set-toolbar-shape", toolbar::set_shape),
-    ("app:set-toolbar-size", system::nothing),
-    ("app:set-toolbar-viewport", system::nothing),
     ("app:show-main", toolbar::show_main),
     ("app:show-toolbar", toolbar::show),
     ("app:system-warning", system::warn),
     ("app:write-diagnostic-log", system::write_log),
     ("area-selector:cancel", pickers::cancel),
     ("area-selector:confirm", pickers::confirm_area),
-    ("area-selector:get-still", system::nothing),
     ("area-selector:open", pickers::area),
     ("camera-preview:close", notes::close_camera),
-    ("camera-preview:get-device-id", system::nothing),
-    ("camera-preview:open", system::nothing),
     ("camera-preview:picture", notes::camera_picture),
     ("capture-shortcuts:get", system::no_shortcuts),
     ("capture-shortcuts:toolbar-recording", toolbar::set_busy),
     ("captions:cancel", captions::cancel),
-    ("captions:export-srt", captions::export_srt),
     ("captions:model-status", captions::model_status),
     ("captions:transcribe", captions::transcribe),
     ("devices:cameras", recording::cameras),
@@ -82,9 +64,6 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("devices:microphones", recording::microphones),
     ("devices:open-camera", recording::open_camera),
     ("devices:open-microphone", recording::open_microphone),
-    ("director:cancel-sign-in", system::nothing),
-    ("director:get-account", system::signed_out),
-    ("director:sign-out", system::nothing),
     ("display-picker:cancel", pickers::cancel),
     ("display-picker:confirm", pickers::confirm_display),
     ("display-picker:get-target", pickers::display_target),
@@ -93,16 +72,10 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("export:file-exists", export::file_exists),
     ("export:get-stats", export::stats),
     ("export:pick-path", export::pick_path),
-    // Rendering ahead is for the old exporter, which needs the head start.
-    ("export:prerender-pace", system::nothing),
-    ("export:prerender-power", system::no),
-    ("export:prerender-start", system::no),
-    ("export:prerender-stop", system::nothing),
     ("export:probe-source", export::probe),
     ("export:render", export::render),
     ("export:reveal-in-folder", export::reveal),
     ("export:suggest-path", export::suggest_path),
-    ("features:get", system::features),
     ("ffmpeg:setup-status", system::ffmpeg_status),
     ("import:pick", files::import),
     ("import:pick-for-insert", files::import),
@@ -116,10 +89,7 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("live:undo", live::undo),
     ("music:save", files::save_music),
     ("onboarding:finish", onboarding::finish),
-    ("onboarding:get-state", onboarding::get_state),
-    ("onboarding:request-permission", system::granted),
     ("onboarding:resize", onboarding::resize),
-    ("onboarding:set-resume-step", system::nothing),
     ("presets:delete", projects::delete_preset),
     ("presets:get-all", projects::presets),
     ("presets:save", projects::save_preset),
@@ -132,7 +102,6 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("recording:failed", recording::failed),
     ("recording:finished", recording::finished),
     ("recording:get-append-mode", recording::append),
-    ("recording:get-backend", recording::backend),
     (
         "recording:get-system-audio-support",
         recording::system_audio,
@@ -158,18 +127,11 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("screenshot:take-area", screenshot::take_area_call),
     ("settings:get", projects::settings),
     ("settings:save", projects::save_settings),
-    ("share:cancel", system::nothing),
-    ("share:can-resume", system::no),
-    ("share:get-library", system::no_shares),
-    ("share:get-state", system::no_share),
-    ("share:refresh-library", system::no_shares),
     ("sources:displays", sources::displays),
     ("sources:get", sources::list),
     ("sources:source-for-display", sources::for_display),
     ("teleprompter:close", notes::teleprompter_close),
     ("teleprompter:toggle", notes::toggle_teleprompter),
-    ("updater:check-now", system::updater),
-    ("updater:get-state", system::updater),
     ("whats-new:launch", system::launch),
     ("window-picker:cancel", pickers::cancel),
     ("window-picker:confirm", pickers::confirm_window),
@@ -177,39 +139,11 @@ pub static ROUTES: &[(&str, Handler)] = &[
     ("window-picker:windows", pickers::windows_under),
 ];
 
-/// What the Electron app does and this one does not yet, by the start of its channels.
-pub static NOT_YET: &[(&str, &str)] = &[
-    // The share dialog's, which Hyprland needs none of.
-    ("area-selector:open-on-still", "Picking in the share dialog"),
-    ("director:sign-in", "Sharing"),
-    // The old exporter's, which renders in a page.
-    ("export:c", "The old exporter"),
-    ("export:init-muxer", "The old exporter"),
-    ("export:prerender-status", "The old exporter"),
-    ("export:run-capture", "The old exporter"),
-    ("export:start", "The old exporter"),
-    ("export:write-", "The old exporter"),
-    ("ffmpeg:install", "Installing FFmpeg"),
-    // Recorders in a page, which this app has none of.
-    ("recording:merge-audio", "Recording in a page"),
-    ("recording:save", "Recording in a page"),
-    ("share:", "Sharing"),
-    ("sources:end-share", "Picking in the share dialog"),
-    ("sources:pick-screen", "Picking in the share dialog"),
-    ("sources:screen-still", "Picking in the share dialog"),
-    ("sources:set-share-kind", "Picking in the share dialog"),
-    ("updater:restart-to-apply-update", "Updating itself"),
-    ("whats-new:consume-on-launch", "The main process's decision"),
-];
-
 pub fn handler(channel: &str) -> Result<Handler> {
     if let Some((_, handler)) = ROUTES.iter().find(|(name, _)| *name == channel) {
         return Ok(*handler);
     }
-    match NOT_YET.iter().find(|(start, _)| channel.starts_with(start)) {
-        Some((_, what)) => bail!("{what} is not in the Rust app yet"),
-        None => bail!("there is no channel \"{channel}\""),
-    }
+    bail!("there is no channel \"{channel}\"")
 }
 
 #[cfg(test)]
@@ -267,20 +201,17 @@ mod tests {
     }
 
     #[test]
-    fn every_channel_the_pages_call_is_answered_or_known_to_be_missing() {
+    fn every_channel_the_pages_call_is_answered() {
         let called = called();
-        assert!(called.len() > 100, "{}", called.len());
+        assert!(called.len() > 60, "{}", called.len());
         for channel in called {
-            if let Err(error) = handler(channel) {
-                let said = error.to_string();
-                assert!(said.ends_with("not in the Rust app yet"), "{said}");
-            }
+            assert!(handler(channel).is_ok(), "{channel}");
         }
     }
 
     #[test]
     fn every_route_is_a_channel_and_is_there_once() {
-        // Those only this app has.
+        // Those that `main.ts` calls by name.
         let own = [
             "app:drag-window",
             "camera-preview:picture",
@@ -300,16 +231,5 @@ mod tests {
             assert!(seen.insert(name), "{name} is there twice");
         }
         assert!(handler("no:such").is_err());
-    }
-
-    #[test]
-    fn nothing_is_listed_as_missing_for_no_channel() {
-        let channels = channels();
-        for (start, _) in NOT_YET {
-            assert!(
-                channels.iter().any(|name| name.starts_with(start)),
-                "{start}"
-            );
-        }
     }
 }

@@ -5,9 +5,7 @@ import { detectBrowserLanguage } from './lib/userProfile';
 
 // English
 import common from './locales/en/common.json';
-import splash from './locales/en/splash.json';
 import topnav from './locales/en/topnav.json';
-import update from './locales/en/update.json';
 import exportNs from './locales/en/export.json';
 import ffmpeg from './locales/en/ffmpeg.json';
 import recordings from './locales/en/recordings.json';
@@ -34,9 +32,7 @@ import whatsNew from './locales/en/whatsNew.json';
 
 // Spanish
 import commonEs from './locales/es/common.json';
-import splashEs from './locales/es/splash.json';
 import topnavEs from './locales/es/topnav.json';
-import updateEs from './locales/es/update.json';
 import exportEs from './locales/es/export.json';
 import ffmpegEs from './locales/es/ffmpeg.json';
 import recordingsEs from './locales/es/recordings.json';
@@ -62,9 +58,7 @@ import onboardingEs from './locales/es/onboarding.json';
 
 // French
 import commonFr from './locales/fr/common.json';
-import splashFr from './locales/fr/splash.json';
 import topnavFr from './locales/fr/topnav.json';
-import updateFr from './locales/fr/update.json';
 import exportFr from './locales/fr/export.json';
 import ffmpegFr from './locales/fr/ffmpeg.json';
 import recordingsFr from './locales/fr/recordings.json';
@@ -90,9 +84,7 @@ import onboardingFr from './locales/fr/onboarding.json';
 
 // German
 import commonDe from './locales/de/common.json';
-import splashDe from './locales/de/splash.json';
 import topnavDe from './locales/de/topnav.json';
-import updateDe from './locales/de/update.json';
 import exportDe from './locales/de/export.json';
 import ffmpegDe from './locales/de/ffmpeg.json';
 import recordingsDe from './locales/de/recordings.json';
@@ -118,9 +110,7 @@ import onboardingDe from './locales/de/onboarding.json';
 
 // Japanese
 import commonJa from './locales/ja/common.json';
-import splashJa from './locales/ja/splash.json';
 import topnavJa from './locales/ja/topnav.json';
-import updateJa from './locales/ja/update.json';
 import exportJa from './locales/ja/export.json';
 import ffmpegJa from './locales/ja/ffmpeg.json';
 import recordingsJa from './locales/ja/recordings.json';
@@ -146,9 +136,7 @@ import onboardingJa from './locales/ja/onboarding.json';
 
 // Portuguese
 import commonPt from './locales/pt/common.json';
-import splashPt from './locales/pt/splash.json';
 import topnavPt from './locales/pt/topnav.json';
-import updatePt from './locales/pt/update.json';
 import exportPt from './locales/pt/export.json';
 import ffmpegPt from './locales/pt/ffmpeg.json';
 import recordingsPt from './locales/pt/recordings.json';
@@ -174,9 +162,7 @@ import onboardingPt from './locales/pt/onboarding.json';
 
 // Korean
 import commonKo from './locales/ko/common.json';
-import splashKo from './locales/ko/splash.json';
 import topnavKo from './locales/ko/topnav.json';
-import updateKo from './locales/ko/update.json';
 import exportKo from './locales/ko/export.json';
 import ffmpegKo from './locales/ko/ffmpeg.json';
 import recordingsKo from './locales/ko/recordings.json';
@@ -206,9 +192,7 @@ i18n.use(initReactI18next).init({
   fallbackLng: 'en',
   ns: [
     'common',
-    'splash',
     'topnav',
-    'update',
     'export',
     'ffmpeg',
     'recordings',
@@ -237,9 +221,7 @@ i18n.use(initReactI18next).init({
   resources: {
     en: {
       common,
-      splash,
       topnav,
-      update,
       export: exportNs,
       ffmpeg,
       recordings,
@@ -266,9 +248,7 @@ i18n.use(initReactI18next).init({
     },
     es: {
       common: commonEs,
-      splash: splashEs,
       topnav: topnavEs,
-      update: updateEs,
       export: exportEs,
       ffmpeg: ffmpegEs,
       recordings: recordingsEs,
@@ -294,9 +274,7 @@ i18n.use(initReactI18next).init({
     },
     fr: {
       common: commonFr,
-      splash: splashFr,
       topnav: topnavFr,
-      update: updateFr,
       export: exportFr,
       ffmpeg: ffmpegFr,
       recordings: recordingsFr,
@@ -322,9 +300,7 @@ i18n.use(initReactI18next).init({
     },
     de: {
       common: commonDe,
-      splash: splashDe,
       topnav: topnavDe,
-      update: updateDe,
       export: exportDe,
       ffmpeg: ffmpegDe,
       recordings: recordingsDe,
@@ -350,9 +326,7 @@ i18n.use(initReactI18next).init({
     },
     ja: {
       common: commonJa,
-      splash: splashJa,
       topnav: topnavJa,
-      update: updateJa,
       export: exportJa,
       ffmpeg: ffmpegJa,
       recordings: recordingsJa,
@@ -378,9 +352,7 @@ i18n.use(initReactI18next).init({
     },
     pt: {
       common: commonPt,
-      splash: splashPt,
       topnav: topnavPt,
-      update: updatePt,
       export: exportPt,
       ffmpeg: ffmpegPt,
       recordings: recordingsPt,
@@ -406,9 +378,7 @@ i18n.use(initReactI18next).init({
     },
     ko: {
       common: commonKo,
-      splash: splashKo,
       topnav: topnavKo,
-      update: updateKo,
       export: exportKo,
       ffmpeg: ffmpegKo,
       recordings: recordingsKo,

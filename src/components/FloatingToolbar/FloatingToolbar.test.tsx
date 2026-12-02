@@ -1,19 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CaptureBackend, DisplayInfo } from '../../types/index';
+import type { DisplayInfo } from '../../types/index';
 
 // framer-motion's AnimatePresence exit animations never complete under jsdom
 // fake timers, leaving the recording controls unmounted. Replace motion
 // components with plain elements so state transitions render synchronously.
-vi.mock('src/lib/recording/streamStill', () => ({
-  grabStreamStill: vi.fn().mockResolvedValue({
-    png: new Uint8Array([137, 80, 78, 71]),
-    width: 2560,
-    height: 1440,
-  }),
-}));
-
 vi.mock('framer-motion', () => {
   const MOTION_ONLY_PROPS = [
     'initial',
@@ -61,99 +53,12 @@ vi.mock('framer-motion', () => {
 
 import { FloatingToolbar } from './FloatingToolbar';
 
-// ── Fake portal stream / MediaRecorder ────────────────────────────────────────
-
-class FakeVideoTrack {
-  private listeners = new Map<string, Set<() => void>>();
-  readyState: 'live' | 'ended' = 'live';
-  stop = vi.fn();
-
-  getSettings() {
-    return { width: 1280, height: 720 };
-  }
-
-  addEventListener(type: string, listener: () => void): void {
-    if (!this.listeners.has(type)) {
-      this.listeners.set(type, new Set());
-    }
-    this.listeners.get(type)?.add(listener);
-  }
-
-  removeEventListener(type: string, listener: () => void): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-
-  dispatch(type: string): void {
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener();
-    }
-  }
-}
-
-class FakeMediaStream {
-  constructor(public track: FakeVideoTrack) {}
-
-  getVideoTracks() {
-    return [this.track];
-  }
-
-  getTracks() {
-    return [this.track];
-  }
-}
-
-class FakeMediaRecorder {
-  static instances: FakeMediaRecorder[] = [];
-  static isTypeSupported = vi.fn(() => true);
-
-  state: 'inactive' | 'recording' | 'paused' = 'inactive';
-  ondataavailable: ((e: { data: Blob }) => void) | null = null;
-  private stopListeners = new Set<() => void>();
-
-  constructor(
-    public stream: FakeMediaStream,
-    public options?: MediaRecorderOptions,
-  ) {
-    FakeMediaRecorder.instances.push(this);
-  }
-
-  start(): void {
-    this.state = 'recording';
-  }
-
-  pause(): void {
-    this.state = 'paused';
-  }
-
-  resume(): void {
-    this.state = 'recording';
-  }
-
-  requestData(): void {
-    this.ondataavailable?.({ data: new Blob(['webm-bytes'], { type: 'video/webm' }) });
-  }
-
-  addEventListener(type: string, listener: () => void): void {
-    if (type === 'stop') {
-      this.stopListeners.add(listener);
-    }
-  }
-
-  stop(): void {
-    this.state = 'inactive';
-    for (const listener of this.stopListeners) {
-      listener();
-    }
-  }
-}
-
 // ── window.screenforge mock ───────────────────────────────────────────────────
 
 const noopUnsubscribe = () => () => undefined;
 
-function createScreenforgeMock(backend: CaptureBackend) {
+function createScreenforgeMock() {
   return {
-    getCaptureBackend: vi.fn().mockResolvedValue(backend),
     getAppendMode: vi.fn().mockResolvedValue(false),
     clearAppendMode: vi.fn().mockResolvedValue(undefined),
     onTeleprompterReady: vi.fn(noopUnsubscribe),
@@ -168,8 +73,6 @@ function createScreenforgeMock(backend: CaptureBackend) {
       .fn()
       .mockResolvedValue({ screenshot: 'Alt+Shift+S', record: 'Alt+Shift+R' }),
     getSystemAudioSupport: vi.fn().mockResolvedValue({ supported: true }),
-    prepareRecordingStartPermissions: vi.fn().mockResolvedValue(undefined),
-    prepareScreenshotPermissions: vi.fn().mockResolvedValue(undefined),
     captureScreenshot: vi.fn().mockResolvedValue(undefined),
     startRecording: vi.fn().mockResolvedValue(undefined),
     stopRecording: vi.fn().mockResolvedValue({
@@ -185,10 +88,6 @@ function createScreenforgeMock(backend: CaptureBackend) {
     pauseRecording: vi.fn(),
     resumeRecording: vi.fn(),
     discardRecording: vi.fn().mockResolvedValue(undefined),
-    saveRecording: vi.fn().mockResolvedValue('/tmp/portal-capture.webm'),
-    saveAudioCapture: vi.fn().mockResolvedValue('/tmp/audio.webm'),
-    saveCameraCapture: vi.fn().mockResolvedValue('/tmp/camera.webm'),
-    mergeAudio: vi.fn().mockResolvedValue('/tmp/merged.mp4'),
     recordingFinished: vi.fn(),
     recordingFailed: vi.fn(),
     recordingProcessing: vi.fn(),
@@ -196,64 +95,44 @@ function createScreenforgeMock(backend: CaptureBackend) {
     closeTeleprompter: vi.fn(),
     toggleTeleprompter: vi.fn(),
     closeSceneOverlay: vi.fn(),
-    openCameraPreview: vi.fn(),
     closeCameraPreview: vi.fn(),
     openAreaSelector: vi.fn().mockResolvedValue(null),
     getSources: vi.fn().mockResolvedValue([]),
     getDisplays: vi.fn().mockResolvedValue([]),
     getScreenSourceForDisplay: vi.fn().mockResolvedValue(null),
     pickDisplay: vi.fn().mockResolvedValue(null),
-    getStartupPermissionStatuses: vi.fn().mockResolvedValue({
-      screen: 'granted',
-      microphone: 'granted',
-      camera: 'granted',
-      accessibility: 'granted',
-    }),
-    requestMediaAccess: vi.fn().mockResolvedValue('granted'),
     focusWindow: vi.fn(),
     systemWarning: vi.fn(),
     setToolbarMouseInteractivity: vi.fn(),
     setToolbarShape: vi.fn(),
-    getToolbarLayout: vi.fn().mockResolvedValue('overlay'),
-    setShareKind: vi.fn().mockResolvedValue(undefined),
-    pickScreen: vi.fn().mockResolvedValue('unavailable'),
-    screenStill: vi.fn(),
-    endShare: vi.fn().mockResolvedValue(undefined),
-    onShareEnded: vi.fn<[() => void], () => void>(() => () => undefined),
-    takeScreenshot: vi.fn().mockResolvedValue(undefined),
-    selectAreaOnStill: vi.fn().mockResolvedValue(null),
-    setToolbarSize: vi.fn(),
+    pickWindow: vi.fn().mockResolvedValue(null),
+    onPauseRequested: vi.fn(noopUnsubscribe),
+    nativeDevices: {
+      microphones: vi.fn().mockResolvedValue([]),
+      openMicrophone: vi.fn().mockResolvedValue({ id: 'mic' }),
+      closeMicrophone: vi.fn().mockResolvedValue(undefined),
+      onLevel: vi.fn(noopUnsubscribe),
+      cameras: vi.fn().mockResolvedValue([]),
+      openCamera: vi.fn().mockResolvedValue({ id: 'camera' }),
+      closeCamera: vi.fn().mockResolvedValue(undefined),
+    },
     minimizeToDock: vi.fn(),
     showMain: vi.fn(),
     writeDiagnosticLog: vi.fn(),
-    identifyUser: vi.fn(),
   };
 }
 
 type ScreenforgeMock = ReturnType<typeof createScreenforgeMock>;
 
 let screenforge: ScreenforgeMock;
-let portalTrack: FakeVideoTrack;
-let getDisplayMedia: ReturnType<typeof vi.fn>;
 
-function installMocks(backend: CaptureBackend): void {
-  screenforge = createScreenforgeMock(backend);
+function installMocks(): void {
+  screenforge = createScreenforgeMock();
   Object.defineProperty(window, 'screenforge', {
     value: screenforge,
     writable: true,
     configurable: true,
   });
-
-  portalTrack = new FakeVideoTrack();
-  getDisplayMedia = vi.fn().mockResolvedValue(new FakeMediaStream(portalTrack));
-  Object.defineProperty(navigator, 'mediaDevices', {
-    value: { getDisplayMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
-    writable: true,
-    configurable: true,
-  });
-
-  FakeMediaRecorder.instances = [];
-  vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
 }
 
 // ── Flows ────────────────────────────────────────────────────────────────────
@@ -276,7 +155,7 @@ async function clickRecordAndFinishCountdown(): Promise<void> {
 
 async function clickRecord(): Promise<void> {
   render(<FloatingToolbar />);
-  await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
+  await waitFor(() => expect(screenforge.getSystemAudioSupport).toHaveBeenCalled());
 
   // The toolbar re-renders its controls as mount-time data (permissions,
   // devices, sources) arrives. On a slow runner that can replace the Record
@@ -324,47 +203,18 @@ describe('FloatingToolbar recording widget', () => {
     vi.clearAllMocks();
   });
 
-  describe('native/FFmpeg backends (macOS, Windows, Linux X11)', () => {
-    beforeEach(() => installMocks('native'));
+  describe('recording', () => {
+    beforeEach(() => installMocks());
 
-    it('starts recording through the main process without touching getDisplayMedia', async () => {
+    it('asks the app to record, and makes way', async () => {
       await clickRecordAndFinishCountdown();
       await waitForRecordingState();
 
       expect(screenforge.startRecording).toHaveBeenCalledWith('screen:0', null);
-      expect(getDisplayMedia).not.toHaveBeenCalled();
-      expect(FakeMediaRecorder.instances).toHaveLength(0);
       expect(screenforge.hideToolbar).toHaveBeenCalled();
     });
 
     const lastReportedBusy = () => screenforge.setToolbarRecording.mock.calls.at(-1)?.[0];
-
-    const clickRecord = async () => {
-      render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-      await waitFor(
-        () => {
-          fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-          expect(screenforge.prepareRecordingStartPermissions).toHaveBeenCalled();
-        },
-        { timeout: ASYNC_UI_TIMEOUT_MS },
-      );
-    };
-
-    it('counts as busy while the permission check before the countdown runs', async () => {
-      screenforge.prepareRecordingStartPermissions.mockImplementation(
-        () => new Promise<void>(() => undefined),
-      );
-      await clickRecord();
-      await waitFor(() => expect(lastReportedBusy()).toBe(true));
-    });
-
-    it('goes back to idle when recording permissions are refused', async () => {
-      screenforge.prepareRecordingStartPermissions.mockRejectedValue(new Error('No access'));
-      await clickRecord();
-      await waitFor(() => expect(lastReportedBusy()).toBe(false));
-      expect(screenforge.setToolbarRecording).toHaveBeenCalledWith(true);
-    });
 
     it('counts as busy during the countdown, before recording starts', async () => {
       await clickRecord();
@@ -409,7 +259,7 @@ describe('FloatingToolbar recording widget', () => {
       expect(screenforge.recordingFailed).not.toHaveBeenCalled();
     });
 
-    // The stop error crosses IPC, where Electron prefixes "Error invoking remote method".
+    // The bridge may put words of its own before an error.
     it('shows a failed stop in plain words and reports it', async () => {
       const message = 'Nothing was captured. Try again.';
       screenforge.stopRecording.mockRejectedValue(
@@ -490,611 +340,39 @@ describe('FloatingToolbar recording widget', () => {
     });
   });
 
-  describe('Wayland portal backend (Linux)', () => {
-    beforeEach(() => installMocks('wayland-portal'));
+  describe('microphone and camera', () => {
+    beforeEach(() => installMocks());
 
-    const clickAreaOnPortal = async () => {
+    it('opens the microphone, and lets it go', async () => {
+      screenforge.nativeDevices.microphones.mockResolvedValue([{ id: 'mic', label: 'Desk mic' }]);
       render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-      await act(async () => {
-        await Promise.resolve();
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Area' }));
-    };
-
-    it('records the portal stream in the renderer and hands the webm to the main process', async () => {
-      await clickRecordAndFinishCountdown();
-      await waitForRecordingState();
-
-      // The portal picker was opened and a MediaRecorder captures the stream.
-      expect(getDisplayMedia).toHaveBeenCalledWith({
-        audio: false,
-        video: { frameRate: { ideal: 60, max: 60 } },
-      });
-      expect(FakeMediaRecorder.instances).toHaveLength(1);
-      expect(FakeMediaRecorder.instances[0].state).toBe('recording');
-      expect(screenforge.startRecording).toHaveBeenCalledWith('screen:0', null, {
-        rendererCapture: true,
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
-
-      await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-      // The recorded webm was uploaded, then finalized with its pixel size.
-      expect(screenforge.saveRecording).toHaveBeenCalledTimes(1);
-      expect(screenforge.saveRecording.mock.calls[0][0]).toBeInstanceOf(ArrayBuffer);
-      expect(screenforge.stopRecording).toHaveBeenCalledWith({
-        webmPath: '/tmp/portal-capture.webm',
-        width: 1280,
-        height: 720,
-      });
-      expect(portalTrack.stop).toHaveBeenCalled();
-      expect(screenforge.recordingFinished).toHaveBeenCalledWith(
-        expect.objectContaining({ filePath: '/tmp/final.mp4', duration: 3 }),
-      );
-      expect(screenforge.recordingFailed).not.toHaveBeenCalled();
-    });
-
-    it('asks the share dialog for a screen when recording the display', async () => {
-      await clickRecordAndFinishCountdown();
-      await waitForRecordingState();
-      expect(screenforge.setShareKind).toHaveBeenCalledWith('screen');
-      expect(screenforge.setShareKind.mock.invocationCallOrder[0]).toBeLessThan(
-        getDisplayMedia.mock.invocationCallOrder[0],
-      );
-    });
-
-    describe('screen picked through the capture helper', () => {
-      beforeEach(() => {
-        screenforge.pickScreen.mockResolvedValue('picked');
-      });
-
-      it('lets the main process record it, without Chromium sharing the screen', async () => {
-        await clickRecordAndFinishCountdown();
-        await waitForRecordingState();
-
-        expect(getDisplayMedia).not.toHaveBeenCalled();
-        expect(FakeMediaRecorder.instances).toHaveLength(0);
-        expect(screenforge.startRecording).toHaveBeenCalledWith('screen:0', null);
-
-        fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
-        await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-        expect(screenforge.stopRecording).toHaveBeenCalledWith();
-        // The share is let go only once the recording is finished.
-        expect(screenforge.stopRecording.mock.invocationCallOrder[0]).toBeLessThan(
-          screenforge.endShare.mock.invocationCallOrder[0],
-        );
-      });
-
-      it('goes back to idle, without a warning, when its share dialog is closed', async () => {
-        screenforge.pickScreen.mockResolvedValue('cancelled');
-
-        await clickRecord();
-        await waitFor(() => expect(screenforge.pickScreen).toHaveBeenCalled());
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(4400);
-        });
-
-        expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-        expect(getDisplayMedia).not.toHaveBeenCalled();
-        expect(screenforge.systemWarning).not.toHaveBeenCalled();
-        expect(await screen.findByRole('button', { name: 'Record' })).toBeEnabled();
-      });
-
-      it('stops the recording when the share is ended from the system', async () => {
-        await clickRecordAndFinishCountdown();
-        await waitForRecordingState();
-
-        const onShareEnded = screenforge.onShareEnded.mock.calls.at(-1)?.[0] as () => void;
-        act(() => onShareEnded());
-
-        await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-        expect(screenforge.stopRecording).toHaveBeenCalledTimes(1);
-      });
-
-      it('keeps what started when the share ends while the recording is starting', async () => {
-        let finishStart: () => void = () => undefined;
-        screenforge.startRecording.mockImplementationOnce(
-          () =>
-            new Promise<void>((resolve) => {
-              finishStart = resolve;
-            }),
-        );
-        await clickRecordAndFinishCountdown();
-        await waitFor(() => expect(screenforge.startRecording).toHaveBeenCalled());
-
-        const onShareEnded = screenforge.onShareEnded.mock.calls.at(-1)?.[0] as () => void;
-        act(() => onShareEnded());
-        await act(async () => finishStart());
-
-        await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-        expect(screenforge.stopRecording).toHaveBeenCalledTimes(1);
-        expect(screenforge.systemWarning).not.toHaveBeenCalled();
-      });
-
-      it('fails quietly when the share ended while the recording was starting', async () => {
-        let failStart: (error: Error) => void = () => undefined;
-        screenforge.startRecording.mockImplementationOnce(
-          () =>
-            new Promise<void>((_resolve, reject) => {
-              failStart = reject;
-            }),
-        );
-        await clickRecordAndFinishCountdown();
-        await waitFor(() => expect(screenforge.startRecording).toHaveBeenCalled());
-
-        const onShareEnded = screenforge.onShareEnded.mock.calls.at(-1)?.[0] as () => void;
-        act(() => onShareEnded());
-        await act(async () => failStart(new Error('The screen share has ended.')));
-
-        expect(await screen.findByRole('button', { name: 'Record' })).toBeEnabled();
-        expect(screenforge.systemWarning).not.toHaveBeenCalled();
-      });
-
-      it('ignores Record while the last recording is still being saved', async () => {
-        let finishStop: () => void = () => undefined;
-        screenforge.stopRecording.mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              finishStop = () =>
-                resolve({
-                  events: [],
-                  startTime: 0,
-                  stopTime: 3000,
-                  durationMs: 3000,
-                  recordingArea: { x: 0, y: 0, width: 2560, height: 1440 },
-                  hasEmbeddedAudio: false,
-                  filePath: '/tmp/final.mp4',
-                });
-            }),
-        );
-        await clickRecordAndFinishCountdown();
-        await waitForRecordingState();
-        fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
-        await waitFor(() => expect(screenforge.stopRecording).toHaveBeenCalled());
-
-        const picks = screenforge.pickScreen.mock.calls.length;
-        fireEvent.click(await screen.findByRole('button', { name: 'Record' }));
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(500);
-        });
-        expect(screenforge.pickScreen.mock.calls.length).toBe(picks);
-
-        await act(async () => finishStop());
-        await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-      });
-
-      it('cancels the countdown when the share is ended from the system', async () => {
-        await clickRecord();
-        await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-
-        const onShareEnded = screenforge.onShareEnded.mock.calls.at(-1)?.[0] as () => void;
-        act(() => onShareEnded());
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(4400);
-        });
-
-        expect(screenforge.startRecording).not.toHaveBeenCalled();
-        expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-      });
-
-      it('records an area drawn on a still of the picked screen', async () => {
-        const still = { png: new Uint8Array([1]), width: 2560, height: 1440 };
-        const area = { x: 1, y: 2, width: 300, height: 200, frame: { width: 2560, height: 1440 } };
-        screenforge.screenStill.mockResolvedValue(still);
-        screenforge.selectAreaOnStill.mockResolvedValue(area);
-        await clickAreaOnPortal();
-        await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-
-        expect(screenforge.selectAreaOnStill).toHaveBeenCalledWith(still);
-        expect(getDisplayMedia).not.toHaveBeenCalled();
-
-        await finishCountdown();
-        await waitForRecordingState();
-        expect(screenforge.startRecording).toHaveBeenCalledWith('screen:0', area);
-      });
-
-      it('drops the area when the share ended while it was drawn', async () => {
-        screenforge.screenStill.mockResolvedValue({
-          png: new Uint8Array([1]),
-          width: 2,
-          height: 2,
-        });
-        screenforge.selectAreaOnStill.mockImplementation(async () => {
-          const onShareEnded = screenforge.onShareEnded.mock.calls.at(-1)?.[0] as () => void;
-          onShareEnded();
-          return { x: 0, y: 0, width: 1, height: 1, frame: { width: 2, height: 2 } };
-        });
-        await clickAreaOnPortal();
-        await waitFor(() => expect(screenforge.selectAreaOnStill).toHaveBeenCalled());
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(4400);
-        });
-
-        expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-        expect(screenforge.startRecording).not.toHaveBeenCalled();
-      });
-    });
-
-    it('records a window picked in the share dialog: Wayland cannot list windows in-app', async () => {
-      render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-      // Let the backend answer: the toolbar now knows windows are picked in the share dialog.
-      await act(async () => {
-        await Promise.resolve();
-      });
-      // The Window tab selects window capture without a list (it could only ever be empty).
-      const windowTab = screen.getByRole('button', { name: 'Window' });
-      // It says when the app is chosen instead.
-      fireEvent.focus(windowTab);
-      expect(
-        await screen.findAllByText("Window: you'll choose the app when recording starts"),
-      ).not.toHaveLength(0);
-      fireEvent.blur(windowTab);
-      fireEvent.pointerDown(windowTab, { button: 0, pointerType: 'mouse' });
-      fireEvent.click(windowTab);
-      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-      expect(windowTab).not.toHaveAttribute('aria-haspopup');
-      expect(screen.getByRole('button', { name: 'Record' })).toBeEnabled();
-
-      const appendModeCalls = screenforge.getAppendMode.mock.calls.length;
-      await waitFor(
-        () => {
-          fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-          expect(screenforge.getAppendMode.mock.calls.length).toBeGreaterThan(appendModeCalls);
-        },
-        { timeout: ASYNC_UI_TIMEOUT_MS },
-      );
-      await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-      for (let i = 0; i < 4; i++) {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(1100);
-        });
-      }
-      await waitForRecordingState();
-
-      expect(screenforge.setShareKind).toHaveBeenCalledWith('window');
-      expect(getDisplayMedia).toHaveBeenCalled();
-      // Windows are shared through Chromium: the capture helper records screens only.
-      expect(screenforge.pickScreen).not.toHaveBeenCalled();
-      // The portal stream is the capture; there is no window: source id to resolve.
-      expect(screenforge.startRecording.mock.calls[0][0]).not.toMatch(/^window:/);
-    });
-
-    const screenshotModeOnPortal = async () => {
-      render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-      await act(async () => {
-        await Promise.resolve();
-      });
-      fireEvent.click(screen.getByRole('button', { name: 'Screenshot' }));
-    };
-
-    it('takes a screenshot of a window picked in the share dialog', async () => {
-      await screenshotModeOnPortal();
-      fireEvent.click(screen.getByRole('button', { name: 'Window' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Take screenshot' }));
       await waitFor(() =>
-        expect(screenforge.captureScreenshot).toHaveBeenCalledWith({
-          kind: 'window',
-          sourceId: 'window:wayland',
-        }),
+        expect(screen.getByRole('button', { name: 'Microphone source' })).toBeEnabled(),
       );
-    });
-
-    it('says nothing when the share dialog is closed without a pick', async () => {
-      screenforge.captureScreenshot.mockResolvedValue('cancelled');
-      await screenshotModeOnPortal();
-      fireEvent.click(screen.getByRole('button', { name: 'Take screenshot' }));
-      await waitFor(() => expect(screenforge.captureScreenshot).toHaveBeenCalled());
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(screenforge.systemWarning).not.toHaveBeenCalled();
-    });
-
-    it('starts an area screenshot by picking the screen first, not by drawing on the live one', async () => {
-      await screenshotModeOnPortal();
-      fireEvent.click(screen.getByRole('button', { name: 'Area' }));
-      await waitFor(() => expect(screenforge.takeScreenshot).toHaveBeenCalled());
-      expect(screenforge.openAreaSelector).not.toHaveBeenCalled();
-    });
-
-    it('opens the share dialog before the countdown, and records once the countdown ends', async () => {
-      let pick: (stream: FakeMediaStream) => void = () => undefined;
-      getDisplayMedia.mockReturnValue(
-        new Promise<FakeMediaStream>((resolve) => {
-          pick = resolve;
-        }),
+      fireEvent.click(screen.getByRole('button', { name: 'Mic on' }));
+      await waitFor(() =>
+        expect(screenforge.nativeDevices.openMicrophone).toHaveBeenCalledWith('mic'),
       );
-      await clickRecord();
-      await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
-      // The dialog is open: nothing counts down while the user is still choosing.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4400);
-      });
-      expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-
-      await act(async () => {
-        pick(new FakeMediaStream(portalTrack));
-      });
-      await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-      // Picked, but not recorded yet: the countdown comes first.
-      expect(FakeMediaRecorder.instances).toHaveLength(0);
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-
-      await finishCountdown();
-      await waitForRecordingState();
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      expect(FakeMediaRecorder.instances).toHaveLength(1);
-      expect(FakeMediaRecorder.instances[0].state).toBe('recording');
-    });
-
-    it('goes back to idle, without a countdown or a warning, when the share dialog is closed', async () => {
-      getDisplayMedia.mockRejectedValue(new DOMException('Permission denied', 'NotAllowedError'));
-
-      await clickRecord();
-      await waitFor(() => expect(getDisplayMedia).toHaveBeenCalled());
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4400);
-      });
-
-      expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-      expect(screenforge.systemWarning).not.toHaveBeenCalled();
-      expect(await screen.findByRole('button', { name: 'Record' })).toBeEnabled();
-    });
-
-    it('warns, without a countdown, when the share dialog fails', async () => {
-      getDisplayMedia.mockRejectedValue(new Error('PipeWire is not running'));
-
-      await clickRecord();
-
-      await waitFor(() => expect(screenforge.systemWarning).toHaveBeenCalled());
-      expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-      expect(await screen.findByRole('button', { name: 'Record' })).toBeInTheDocument();
-    });
-
-    it('cancels the countdown when the share is ended from the system indicator', async () => {
-      await clickRecord();
-      await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-
-      act(() => {
-        portalTrack.dispatch('ended');
-      });
-      expect(await screen.findByRole('button', { name: 'Record' })).toBeInTheDocument();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4400);
-      });
-
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-      expect(FakeMediaRecorder.instances).toHaveLength(0);
-    });
-
-    it('records an area by picking the screen first, then drawing on a still of it', async () => {
-      const area = { x: 1, y: 2, width: 300, height: 200, frame: { width: 2560, height: 1440 } };
-      screenforge.selectAreaOnStill.mockResolvedValue(area);
-      await clickAreaOnPortal();
-      await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-
-      // Not drawn on the live screen: Wayland would put that selector on any monitor.
-      expect(screenforge.openAreaSelector).not.toHaveBeenCalled();
-      expect(screenforge.setShareKind).toHaveBeenCalledWith('screen');
-      expect(getDisplayMedia.mock.invocationCallOrder[0]).toBeLessThan(
-        screenforge.selectAreaOnStill.mock.invocationCallOrder[0],
-      );
-      expect(screenforge.selectAreaOnStill).toHaveBeenCalledWith({
-        png: expect.any(Uint8Array),
-        width: 2560,
-        height: 1440,
-      });
-
-      await finishCountdown();
-      await waitForRecordingState();
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      expect(screenforge.startRecording).toHaveBeenCalledWith('screen:0', area, {
-        rendererCapture: true,
-      });
-    });
-
-    it('lets go of the picked screen when its share ends while the area is drawn', async () => {
-      screenforge.selectAreaOnStill.mockImplementation(async () => {
-        portalTrack.readyState = 'ended';
-        portalTrack.dispatch('ended');
-        return { x: 1, y: 2, width: 300, height: 200, frame: { width: 2560, height: 1440 } };
-      });
-      await clickAreaOnPortal();
-      await waitFor(() => expect(portalTrack.stop).toHaveBeenCalled());
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4400);
-      });
-
-      expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-      expect(FakeMediaRecorder.instances).toHaveLength(0);
-    });
-
-    it('opens one share dialog however often Record or Area is clicked while it is open', async () => {
-      let pick: (stream: FakeMediaStream) => void = () => undefined;
-      getDisplayMedia.mockReturnValue(
-        new Promise<FakeMediaStream>((resolve) => {
-          pick = resolve;
-        }),
-      );
-      await clickRecord();
-      await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(1));
-      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Area' }));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(100);
-      });
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        pick(new FakeMediaStream(portalTrack));
-      });
-      await finishCountdown();
-      await waitForRecordingState();
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      expect(FakeMediaRecorder.instances).toHaveLength(1);
-    });
-
-    it('can record again when the share ends before its still is taken', async () => {
-      const { grabStreamStill } = await import('src/lib/recording/streamStill');
-      vi.mocked(grabStreamStill).mockRejectedValueOnce(new Error('Sharing stopped.'));
-      portalTrack.readyState = 'ended';
-      await clickAreaOnPortal();
-      await waitFor(() => expect(portalTrack.stop).toHaveBeenCalled());
-      // Ended by the user from the system indicator: nothing to warn about.
-      expect(screenforge.systemWarning).not.toHaveBeenCalled();
-      expect(screenforge.selectAreaOnStill).not.toHaveBeenCalled();
-
-      // The share dialog guard was let go: Record opens the dialog again.
-      portalTrack.readyState = 'live';
-      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-      await waitFor(() => expect(getDisplayMedia).toHaveBeenCalledTimes(2));
-    });
-
-    it('on Linux, ignores Record until it knows whether the share dialog is used', async () => {
-      Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
-      try {
-        let answer: (backend: CaptureBackend) => void = () => undefined;
-        screenforge.getCaptureBackend.mockReturnValue(
-          new Promise<CaptureBackend>((resolve) => {
-            answer = resolve;
-          }),
-        );
-        render(<FloatingToolbar />);
-        fireEvent.click(await screen.findByRole('button', { name: 'Record' }));
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(100);
-        });
-        expect(screenforge.prepareRecordingStartPermissions).not.toHaveBeenCalled();
-
-        await act(async () => {
-          answer('wayland-portal');
-        });
-        fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-        await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-        expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      } finally {
-        delete (navigator as { platform?: string }).platform;
-      }
-    });
-
-    it('opens one share dialog when Record is clicked twice before it appears', async () => {
-      render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-      await act(async () => {
-        await Promise.resolve();
-      });
-      // Both clicks land while the first is still preparing; the second's checks finish only
-      // after the first has picked.
-      screenforge.prepareRecordingStartPermissions
-        .mockResolvedValueOnce(undefined)
-        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 500)));
-      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-      // Each click re-renders the button: find it again.
-      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-      await screen.findByText('Starting in', undefined, { timeout: ASYNC_UI_TIMEOUT_MS });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(600);
-      });
-
-      // Both clicks were handled; only the first one asked.
-      expect(screenforge.prepareRecordingStartPermissions).toHaveBeenCalledTimes(1);
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      expect(portalTrack.stop).not.toHaveBeenCalled();
-    });
-
-    it('opens no other share dialog while the area is being drawn', async () => {
-      const area = { x: 1, y: 2, width: 300, height: 200, frame: { width: 2560, height: 1440 } };
-      let draw: (value: typeof area) => void = () => undefined;
-      screenforge.selectAreaOnStill.mockReturnValue(
-        new Promise<typeof area>((resolve) => {
-          draw = resolve;
-        }),
-      );
-      await clickAreaOnPortal();
-      await waitFor(() => expect(screenforge.selectAreaOnStill).toHaveBeenCalled());
-
-      // The still may open on another monitor, leaving the toolbar clickable.
-      fireEvent.click(screen.getByRole('button', { name: 'Area' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(100);
-      });
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        draw(area);
-      });
-      await finishCountdown();
-      await waitForRecordingState();
-      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-      expect(portalTrack.stop).not.toHaveBeenCalled();
-    });
-
-    it('lets go of the picked screen when no area is drawn', async () => {
-      await clickAreaOnPortal();
-      await waitFor(() => expect(screenforge.selectAreaOnStill).toHaveBeenCalled());
-      await waitFor(() => expect(portalTrack.stop).toHaveBeenCalled());
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4400);
-      });
-
-      expect(screen.queryByText('Starting in')).not.toBeInTheDocument();
-      expect(screenforge.startRecording).not.toHaveBeenCalled();
-      expect(screenforge.systemWarning).not.toHaveBeenCalled();
-    });
-
-    it('pauses and resumes the portal recorder together with the main process', async () => {
-      await clickRecordAndFinishCountdown();
-      await waitForRecordingState();
-      const recorder = FakeMediaRecorder.instances[0];
-
-      fireEvent.click(screen.getByRole('button', { name: 'Pause recording' }));
-      expect(screenforge.pauseRecording).toHaveBeenCalled();
-      expect(recorder.state).toBe('paused');
-
-      fireEvent.click(await screen.findByRole('button', { name: 'Resume recording' }));
-      expect(screenforge.resumeRecording).toHaveBeenCalled();
-      expect(recorder.state).toBe('recording');
-    });
-
-    it('stops the recording when the OS screen-share indicator ends the track', async () => {
-      await clickRecordAndFinishCountdown();
-      await waitForRecordingState();
-
-      act(() => {
-        portalTrack.dispatch('ended');
-      });
-
-      await waitFor(() => expect(screenforge.recordingFinished).toHaveBeenCalled());
-      expect(screenforge.stopRecording).toHaveBeenCalledWith({
-        webmPath: '/tmp/portal-capture.webm',
-        width: 1280,
-        height: 720,
-      });
-    });
-
-    it('discards an in-flight recording and releases the portal stream', async () => {
-      await clickRecordAndFinishCountdown();
-      await waitForRecordingState();
-      const recorder = FakeMediaRecorder.instances[0];
-
-      fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm discard' }));
-
-      await waitFor(() => expect(screenforge.discardRecording).toHaveBeenCalled());
-      expect(recorder.state).toBe('inactive');
-      expect(portalTrack.stop).toHaveBeenCalled();
-      expect(screenforge.recordingFinished).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole('button', { name: 'Mic off' }));
+      await waitFor(() => expect(screenforge.nativeDevices.closeMicrophone).toHaveBeenCalled());
     });
   });
 
-  describe('several monitors (macOS, Windows, Linux X11)', () => {
+  describe('a window', () => {
+    beforeEach(() => installMocks());
+
+    it('is pointed at on the screen when none was picked, and not recorded when none is', async () => {
+      render(<FloatingToolbar />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Window' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Record' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screenforge.startRecording).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('several monitors', () => {
     // Listed in OS order: the external monitor first, the main display second.
     const external: DisplayInfo = {
       id: 11,
@@ -1110,11 +388,10 @@ describe('FloatingToolbar recording widget', () => {
       height: 982,
       isPrimary: true,
     };
-    // On Windows the number in a screen source's id is its position, not the display's id.
     const sourceOf: Record<number, string> = { 11: 'screen:0:0', 22: 'screen:1:0' };
 
     beforeEach(() => {
-      installMocks('native');
+      installMocks();
       screenforge.getDisplays.mockResolvedValue([external, builtIn]);
       screenforge.getScreenSourceForDisplay.mockImplementation(async (id: number) => sourceOf[id]);
     });
@@ -1126,7 +403,7 @@ describe('FloatingToolbar recording widget', () => {
       });
     };
 
-    /** Presses Record on the toolbar already shown, until it asks for the permissions. */
+    /** Presses Record on the toolbar already shown, until it prepares to record. */
     const pressRecord = async () => {
       const appendModeCalls = screenforge.getAppendMode.mock.calls.length;
       await waitFor(
@@ -1343,17 +620,17 @@ describe('FloatingToolbar recording widget', () => {
   });
 
   describe('screenshot mode', () => {
-    beforeEach(() => installMocks('native'));
+    beforeEach(() => installMocks());
 
     const switchToScreenshot = async () => {
       render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
+      await waitFor(() => expect(screenforge.getSystemAudioSupport).toHaveBeenCalled());
       fireEvent.click(screen.getByRole('button', { name: 'Screenshot' }));
     };
 
     it('swaps Record for a shutter and hides the video-only controls', async () => {
       render(<FloatingToolbar />);
-      await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
+      await waitFor(() => expect(screenforge.getSystemAudioSupport).toHaveBeenCalled());
       expect(screen.getByRole('button', { name: 'More options' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Screenshot' }));
       expect(screen.getByRole('button', { name: 'Screenshot' })).toHaveAttribute(
@@ -1391,7 +668,7 @@ describe('FloatingToolbar recording widget', () => {
       );
     });
 
-    it('captures the display, asking only for screen access', async () => {
+    it('captures the display', async () => {
       await switchToScreenshot();
       fireEvent.click(screen.getByRole('button', { name: 'Take screenshot' }));
       await waitFor(() =>
@@ -1400,9 +677,6 @@ describe('FloatingToolbar recording widget', () => {
           sourceId: 'screen:0',
         }),
       );
-      // Screenshots don't track the cursor, so no Accessibility prompt.
-      expect(screenforge.prepareScreenshotPermissions).toHaveBeenCalled();
-      expect(screenforge.prepareRecordingStartPermissions).not.toHaveBeenCalled();
       expect(screenforge.startRecording).not.toHaveBeenCalled();
     });
 
@@ -1427,16 +701,6 @@ describe('FloatingToolbar recording widget', () => {
       expect(screenforge.captureScreenshot).not.toHaveBeenCalled();
     });
 
-    it('stops when screen access is missing', async () => {
-      screenforge.prepareScreenshotPermissions.mockRejectedValue(new Error('Screen access needed'));
-      await switchToScreenshot();
-      fireEvent.click(screen.getByRole('button', { name: 'Take screenshot' }));
-      await waitFor(() =>
-        expect(screenforge.systemWarning).toHaveBeenCalledWith('Screen access needed'),
-      );
-      expect(screenforge.captureScreenshot).not.toHaveBeenCalled();
-    });
-
     it('warns when the capture fails', async () => {
       screenforge.captureScreenshot.mockRejectedValue(new Error('boom'));
       await switchToScreenshot();
@@ -1451,60 +715,5 @@ describe('FloatingToolbar recording widget', () => {
         expect.objectContaining({ kind: 'display', message: 'boom' }),
       );
     });
-  });
-
-  describe('Linux on native Wayland: a window that is just the toolbar', () => {
-    const platform = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform');
-    beforeEach(() => {
-      installMocks('wayland-portal');
-      screenforge.getToolbarLayout.mockResolvedValue('window');
-      Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
-    });
-    afterEach(() => {
-      delete (navigator as unknown as Record<string, unknown>).platform;
-      if (platform) {
-        Object.defineProperty(Navigator.prototype, 'platform', platform);
-      }
-    });
-
-    it('sizes its window to the pill, never shapes click-through, and moves by its handle', async () => {
-      // The pill (with its handle above it) is 600×84 at the window's top-left padding.
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-        left: 24,
-        top: 0,
-        right: 624,
-        bottom: 84,
-        width: 600,
-        height: 84,
-        x: 24,
-        y: 0,
-        toJSON: () => ({}),
-      });
-      const { container } = render(<FloatingToolbar />);
-      await waitFor(() =>
-        expect(screenforge.setToolbarSize).toHaveBeenCalledWith({ width: 648, height: 108 }),
-      );
-      expect(screenforge.setToolbarShape).not.toHaveBeenCalled();
-      const handle = container.querySelector('[data-toolbar-drag-handle]') as HTMLElement;
-      // The handle is a window drag region (index.css: -webkit-app-region: drag).
-      expect(handle).toHaveClass('app-drag');
-    });
-
-    it('opens its menus below the pill, where the window can grow', async () => {
-      render(<FloatingToolbar />);
-      const more = await screen.findByRole('button', { name: 'More options' });
-      fireEvent.pointerDown(more, { button: 0, pointerType: 'mouse' });
-      await waitFor(() =>
-        expect(document.querySelector('[role="menu"]')).toHaveAttribute('data-side', 'bottom'),
-      );
-    });
-  });
-
-  it('keeps the full-screen overlay on macOS and Windows: never asks for a layout', async () => {
-    installMocks('native');
-    render(<FloatingToolbar />);
-    await waitFor(() => expect(screenforge.getCaptureBackend).toHaveBeenCalled());
-    expect(screenforge.getToolbarLayout).not.toHaveBeenCalled();
-    expect(screenforge.setToolbarSize).not.toHaveBeenCalled();
   });
 });

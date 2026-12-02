@@ -32,20 +32,8 @@ const FPS: f64 = 60.0;
 /// What the compositor takes to show the screen without the toolbar.
 const SETTLE: Duration = Duration::from_millis(120);
 
-pub fn backend(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(json!(if hyprland().is_ok() {
-        "native"
-    } else {
-        "unsupported"
-    }))
-}
-
 pub fn system_audio(_context: &Context, _call: &Call) -> Result<Value> {
-    Ok(if sound::microphones().is_ok() {
-        json!({ "supported": true })
-    } else {
-        json!({ "supported": false, "reason": "linux-not-supported" })
-    })
+    Ok(json!({ "supported": sound::microphones().is_ok() }))
 }
 
 /// What is recorded, worked out before anything starts.

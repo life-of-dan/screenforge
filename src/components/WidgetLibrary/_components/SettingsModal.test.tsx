@@ -1,73 +1,38 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import i18n from '../../../i18n';
 import { SettingsModal } from './SettingsModal';
-
-const flags = vi.hoisted(() => ({ value: { directorSharing: false } }));
-vi.mock('../../../hooks/useFeatureFlags', () => ({ useFeatureFlags: () => flags.value }));
-vi.mock('./DirectorAccountPanel', () => ({
-  DirectorAccountPanel: () => <div data-testid="account-panel" />,
-}));
 
 beforeEach(() => {
   Object.defineProperty(window, 'screenforge', {
     value: {
-      getSettings: vi.fn().mockResolvedValue({
-        language: 'en',
-      }),
+      getSettings: vi.fn().mockResolvedValue({ language: 'en' }),
       saveSettings: vi.fn().mockResolvedValue(undefined),
-      checkForUpdatesNow: vi.fn().mockResolvedValue(undefined),
     },
     writable: true,
     configurable: true,
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  flags.value = { directorSharing: false };
+  await i18n.changeLanguage('en');
 });
 
 describe('SettingsModal', () => {
-  it('has no Account tab while the director-sharing flag is off', async () => {
-    render(<SettingsModal open section="director" onClose={vi.fn()} />);
-    expect(await screen.findByRole('tab', { name: /language/i })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /account/i })).not.toBeInTheDocument();
-    expect(screen.queryByTestId('account-panel')).not.toBeInTheDocument();
-    // Asked for the hidden section, it opens on Language instead.
-    expect(screen.getByRole('tab', { name: /language/i })).toHaveAttribute('aria-selected', 'true');
-  });
+  it('saves a new language and uses it at once', async () => {
+    render(<SettingsModal open onClose={vi.fn()} />);
+    const save = screen.getByRole('button', { name: /save/i });
+    expect(save).toBeDisabled();
 
-  it('has the Account tab when the flag is on', async () => {
-    flags.value = { directorSharing: true };
-    render(<SettingsModal open section="director" onClose={vi.fn()} />);
-    expect(await screen.findByRole('tab', { name: /account/i })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('saves early updates and checks the beta feed right away', async () => {
-    render(<SettingsModal open section="updates" onClose={vi.fn()} />);
-    const toggle = await screen.findByRole('switch', { name: /get early updates/i });
-    expect(toggle).not.toBeChecked();
-
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('combobox'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Deutsch' }));
+    await userEvent.click(save);
 
     await waitFor(() =>
-      expect(window.screenforge.saveSettings).toHaveBeenCalledWith({ earlyUpdates: true }),
+      expect(window.screenforge.saveSettings).toHaveBeenCalledWith({ language: 'de' }),
     );
-    await waitFor(() => expect(window.screenforge.checkForUpdatesNow).toHaveBeenCalled());
-  });
-
-  it('shows early updates as saved', async () => {
-    vi.mocked(window.screenforge.getSettings).mockResolvedValue({
-      language: 'en',
-      earlyUpdates: true,
-    });
-    render(<SettingsModal open section="updates" onClose={vi.fn()} />);
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: /get early updates/i })).toBeChecked(),
-    );
+    await waitFor(() => expect(i18n.language).toBe('de'));
   });
 });

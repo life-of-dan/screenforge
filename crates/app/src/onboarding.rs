@@ -81,11 +81,6 @@ fn fit(window: &WebviewWindow, height: f64) {
     let _ = window.set_size(size);
 }
 
-pub fn get_state(_context: &Context, _call: &Call) -> Result<Value> {
-    // Nothing has to be allowed on Linux, so there is no step to come back to.
-    Ok(json!({ "platform": "linux", "resumeStep": null }))
-}
-
 pub fn resize(context: &Context, call: &Call) -> Result<Value> {
     let height: f64 = call.get(0)?;
     if let Some(window) = context.app.get_webview_window(ONBOARDING)

@@ -4,32 +4,26 @@ import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import {
   IconAlertCircle,
-  IconCheck,
   IconChevronLeft,
-  IconDeviceDesktop,
   IconDownload,
   IconGlobe,
   IconLoading,
-  IconPointer,
   IconX,
 } from '../../lib/icons';
 import { SUPPORTED_LANGUAGES, detectBrowserLanguage } from '../../lib/userProfile';
 import {
-  canDismissOnboarding,
   getNextStep,
-  getOnboardingSteps,
   getOnboardingWindowHeight,
   getPreviousStep,
-  getScreenPermissionView,
+  ONBOARDING_STEPS,
 } from '../../lib/onboarding/flow';
 import type { OnboardingOutcome, OnboardingStep } from '../../lib/onboarding/flow';
-import type { OnboardingState, StartupPermissionMap } from '../../types';
 import { OnboardingHero } from './OnboardingHero';
 import { useTravellingDot } from './useTravellingDot';
 import './onboarding.css';
 
 type Direction = 'forward' | 'back';
-type FfmpegState = 'unknown' | 'ready' | 'installing' | 'failed';
+type FfmpegState = 'unknown' | 'ready' | 'missing';
 type Leaving = { step: OnboardingStep; direction: Direction; key: number };
 type FooterAction = {
   label: string;
@@ -46,11 +40,6 @@ const toSupportedLanguage = (code: string): string => {
   return SUPPORTED_LANGUAGES.some((option) => option.code === base) ? base : 'en';
 };
 
-const formatBytes = (bytes: number): string =>
-  bytes < 1024 * 1024
-    ? `${(bytes / 1024).toFixed(0)} KB`
-    : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-
 /** The first-run window (`#onboarding`): its own compact window before the editor opens. */
 export const OnboardingWindow = () => {
   const { t } = useTranslation('onboarding');
@@ -58,7 +47,6 @@ export const OnboardingWindow = () => {
 
   const [ready, setReady] = useState(false);
   const [still, setStill] = useState(true);
-  const [platform, setPlatform] = useState('');
   const [step, setStep] = useState<OnboardingStep>('welcome');
   const [direction, setDirection] = useState<Direction>('forward');
   const [leaving, setLeaving] = useState<Leaving | null>(null);
@@ -66,22 +54,15 @@ export const OnboardingWindow = () => {
 
   const [saving, setSaving] = useState(false);
 
-  // Permissions (macOS)
-  const [relaunched, setRelaunched] = useState(false);
-  const [permissions, setPermissions] = useState<StartupPermissionMap | null>(null);
-  const [screenRequested, setScreenRequested] = useState(false);
-  const [relaunching, setRelaunching] = useState(false);
-
   // Preferences
   const systemLanguage = useMemo(() => toSupportedLanguage(detectBrowserLanguage()), []);
   const [language, setLanguage] = useState(() => toSupportedLanguage(i18n.language || 'en'));
   const [prefsSaveFailed, setPrefsSaveFailed] = useState(false);
 
-  // FFmpeg, on the last step and only when it's missing
+  // FFmpeg, on the last step
   const [ffmpeg, setFfmpeg] = useState<FfmpegState>('unknown');
-  const [ffProgress, setFfProgress] = useState({ downloaded: 0, total: 0 });
 
-  const steps = useMemo(() => getOnboardingSteps(platform), [platform]);
+  const steps = ONBOARDING_STEPS;
   const index = Math.max(0, steps.indexOf(step));
   const dotRef = useTravellingDot(index, ready);
 
@@ -90,38 +71,8 @@ export const OnboardingWindow = () => {
   }, [t]);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      // The platform and resume step decide the route, so they load on their own (tried twice).
-      let state: OnboardingState | null = null;
-      for (let attempt = 1; attempt <= 2 && !state; attempt += 1) {
-        try {
-          state = await api.getOnboardingState();
-        } catch (error) {
-          api.writeDiagnosticLog('onboarding.state-failed', { attempt, message: String(error) });
-        }
-      }
-      if (cancelled) {
-        return;
-      }
-      if (!state) {
-        // Without them setup can't pick its steps; the editor still asks for access when recording.
-        api.finishOnboarding('editor');
-        return;
-      }
-      setPlatform(state.platform);
-      if (state.resumeStep) {
-        setStep(state.resumeStep);
-        setRelaunched(true);
-      }
-
-      setReady(true);
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [api]);
+    setReady(true);
+  }, []);
 
   // Nothing animates on the first paint.
   useEffect(() => {
@@ -166,79 +117,8 @@ export const OnboardingWindow = () => {
     (outcome: OnboardingOutcome) => {
       api.finishOnboarding(outcome);
     },
-    [api, step],
+    [api],
   );
-
-  // ── Permissions ──
-  // Each read starts a helper process on macOS; only the latest one started may update the view.
-  const permissionRead = useRef(0);
-  const refreshPermissions = useCallback(async () => {
-    permissionRead.current += 1;
-    const read = permissionRead.current;
-    try {
-      const next = await api.getStartupPermissionStatuses();
-      if (read === permissionRead.current) {
-        setPermissions(next);
-      }
-    } catch {
-      // Keep the last known state.
-    }
-  }, [api]);
-
-  // Read on arrival and whenever the window comes back to the front (from System Settings).
-  useEffect(() => {
-    if (step !== 'permissions') {
-      return;
-    }
-    void refreshPermissions();
-    const onFocus = () => {
-      void refreshPermissions();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [step, refreshPermissions]);
-
-  const screenView = getScreenPermissionView({
-    status: permissions?.screen ?? 'not-determined',
-    requested: screenRequested,
-  });
-  const accessibilityGranted = permissions?.accessibility === 'granted';
-  const welcomeBack = relaunched && screenView === 'granted';
-
-  const allowScreen = async () => {
-    setScreenRequested(true);
-    try {
-      await api.requestOnboardingPermission('screen');
-    } finally {
-      void refreshPermissions();
-    }
-  };
-
-  const openScreenSettings = () => {
-    setScreenRequested(true);
-    api.openSystemSettings('screen');
-  };
-
-  const allowAccessibility = async () => {
-    try {
-      await api.requestOnboardingPermission('accessibility');
-    } finally {
-      void refreshPermissions();
-    }
-  };
-
-  const quitAndReopen = async () => {
-    setRelaunching(true);
-    try {
-      await api.setOnboardingResumeStep('permissions');
-    } catch (error) {
-      // Without the saved step the reopened app would start over, so stay here and let them retry.
-      api.writeDiagnosticLog('onboarding.resume-save-failed', { message: String(error) });
-      setRelaunching(false);
-      return;
-    }
-    api.relaunchApp();
-  };
 
   // ── Preferences ──
   const changeLanguage = (code: string) => {
@@ -263,66 +143,31 @@ export const OnboardingWindow = () => {
   };
 
   // ── FFmpeg ──
-  const installFfmpeg = useCallback(() => {
-    setFfmpeg('installing');
-    setFfProgress({ downloaded: 0, total: 0 });
-    api.installFFmpeg();
-  }, [api]);
+  const checkFfmpeg = useCallback(
+    () =>
+      api
+        .checkFFmpegStatus()
+        .catch(() => ({ available: false }))
+        .then(({ available }) => setFfmpeg(available ? 'ready' : 'missing')),
+    [api],
+  );
 
   useEffect(() => {
-    if (step !== 'first-recording' || ffmpeg !== 'unknown') {
-      return;
+    if (step === 'first-recording') {
+      void checkFfmpeg();
     }
-    let cancelled = false;
-    api
-      .checkFFmpegStatus()
-      .then(({ available }) => {
-        if (cancelled) {
-          return;
-        }
-        if (available) {
-          setFfmpeg('ready');
-        } else {
-          installFfmpeg();
-        }
-      })
-      .catch(() => {
-        // Can't tell whether it's there: install it rather than open a recorder that may not save.
-        if (!cancelled) {
-          installFfmpeg();
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, step, ffmpeg, installFfmpeg]);
-
-  useEffect(() => {
-    if (ffmpeg !== 'installing') {
-      return;
-    }
-    const offProgress = api.onInstallProgress(setFfProgress);
-    const offDone = api.onInstallDone(({ success }) => setFfmpeg(success ? 'ready' : 'failed'));
-    return () => {
-      offProgress();
-      offDone();
-    };
-  }, [api, ffmpeg]);
+  }, [step, checkFfmpeg]);
 
   // ── Footer ──
   const footer: FooterAction = (() => {
     switch (step) {
-      case 'permissions':
-        return screenView === 'pending'
-          ? { label: t('quitAndReopen'), onClick: () => void quitAndReopen(), busy: relaunching }
-          : { label: t('continue'), onClick: goNext, disabled: screenView !== 'granted' };
       case 'preferences':
         return { label: t('continue'), onClick: () => void savePreferences(), busy: saving };
       case 'first-recording':
         return {
           label: t('record_cta'),
           onClick: () => finish('record'),
-          // Only once FFmpeg is confirmed: the toolbar opens straight away.
+          // Only with FFmpeg: the toolbar opens straight away.
           disabled: ffmpeg !== 'ready',
           secondary: { label: t('exploreEditor'), onClick: () => finish('editor') },
         };
@@ -340,7 +185,7 @@ export const OnboardingWindow = () => {
       }
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (event.key === 'Escape') {
-        if (index > 0 && !saving && !relaunching) {
+        if (index > 0 && !saving) {
           event.preventDefault();
           goBack();
         }
@@ -348,9 +193,6 @@ export const OnboardingWindow = () => {
       }
       if (event.key !== 'Enter' || target?.closest('button, select, a, input[type="checkbox"]')) {
         return;
-      }
-      if (target?.id === 'ob-email') {
-        setEmailTouched(true);
       }
       if (!footer.disabled && !footer.busy) {
         event.preventDefault();
@@ -397,92 +239,8 @@ export const OnboardingWindow = () => {
   });
 
   // ── Step content ──
-  const renderStep = (target: OnboardingStep, active: boolean): ReactNode => {
-    const id = (value: string) => (active ? value : undefined);
+  const renderStep = (target: OnboardingStep): ReactNode => {
     switch (target) {
-      case 'permissions': {
-        const granted = (
-          <span className="ob-state">
-            <IconCheck size={16} />
-            {t('granted')}
-          </span>
-        );
-        const screenControl = {
-          ask: (
-            <button type="button" className="ob-pill" onClick={() => void allowScreen()}>
-              {t('allow')}
-            </button>
-          ),
-          // Granted, waiting for the restart. Not reported granted yet: keep a way to turn it on.
-          pending:
-            permissions?.screen === 'granted' ? (
-              <span className="ob-state">{t('needsReopen')}</span>
-            ) : (
-              <button type="button" className="ob-pill" onClick={openScreenSettings}>
-                {t('openSettings')}
-              </button>
-            ),
-          granted,
-          denied: (
-            <button type="button" className="ob-pill" onClick={openScreenSettings}>
-              {t('openSettings')}
-            </button>
-          ),
-        }[screenView];
-        return (
-          <>
-            <div className="ob-copy">
-              <h1 className="ob-title">
-                {welcomeBack ? t('permissions_backTitle') : t('permissions_title')}
-              </h1>
-              <p className="ob-desc">
-                {welcomeBack
-                  ? t('permissions_backDesc')
-                  : screenView === 'pending'
-                    ? t('permissions_pendingDesc')
-                    : t('permissions_desc')}
-              </p>
-            </div>
-            <div className="ob-rows">
-              <div className="ob-row">
-                <IconDeviceDesktop size={18} />
-                <div className="ob-row-text">
-                  <span className="ob-row-name">{t('screen_name')}</span>
-                  <span className="ob-row-sub">
-                    {screenView === 'denied' && <IconAlertCircle size={16} />}
-                    {screenView === 'pending'
-                      ? permissions?.screen === 'granted'
-                        ? t('screen_pendingDesc')
-                        : t('screen_turnOnDesc')
-                      : screenView === 'denied'
-                        ? t('screen_deniedDesc')
-                        : t('screen_desc')}
-                  </span>
-                </div>
-                {screenControl}
-              </div>
-              <div className="ob-row">
-                <IconPointer size={18} />
-                <div className="ob-row-text">
-                  <span className="ob-row-name">{t('accessibility_name')}</span>
-                  <span className="ob-row-sub">{t('accessibility_desc')}</span>
-                </div>
-                {accessibilityGranted ? (
-                  granted
-                ) : (
-                  <button
-                    type="button"
-                    className="ob-pill"
-                    onClick={() => void allowAccessibility()}
-                  >
-                    {t('allow')}
-                  </button>
-                )}
-              </div>
-            </div>
-          </>
-        );
-      }
       case 'preferences':
         return (
           <>
@@ -523,55 +281,24 @@ export const OnboardingWindow = () => {
           </>
         );
       case 'first-recording': {
-        const failed = ffmpeg === 'failed';
-        const percent =
-          ffProgress.total > 0 ? Math.round((ffProgress.downloaded / ffProgress.total) * 100) : 0;
         return (
           <>
             <div className="ob-copy">
               <h1 className="ob-title">{t('record_title')}</h1>
               <p className="ob-desc">
-                {ffmpeg === 'installing'
-                  ? t('record_ffmpegDesc')
-                  : failed
-                    ? t('record_ffmpegFailedDesc')
-                    : t('record_desc')}
+                {ffmpeg === 'missing' ? t('record_ffmpegDesc') : t('record_desc')}
               </p>
             </div>
-            {(ffmpeg === 'installing' || failed) && (
+            {ffmpeg === 'missing' && (
               <div className="ob-rows">
                 <div className="ob-row">
                   <IconDownload size={18} />
-                  <div className="ob-row-text ob-row-stack">
-                    <span className="ob-row-name" id={id('ob-ffmpeg-label')}>
-                      {failed ? t('ffmpeg_failed') : t('ffmpeg_installing')}
-                    </span>
-                    <div
-                      className="ob-progress"
-                      data-tone={failed ? 'error' : undefined}
-                      role="progressbar"
-                      aria-labelledby={id('ob-ffmpeg-label')}
-                      aria-valuenow={percent}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <i style={{ width: `${percent}%` }} />
-                    </div>
+                  <div className="ob-row-text">
+                    <code className="ob-row-name select-text">sudo pacman -S ffmpeg</code>
                   </div>
-                  {failed ? (
-                    <button type="button" className="ob-pill" onClick={installFfmpeg}>
-                      {t('tryAgain')}
-                    </button>
-                  ) : (
-                    ffProgress.total > 0 && (
-                      <span className="ob-meta">
-                        {t('ffmpeg_progress', {
-                          downloaded: formatBytes(ffProgress.downloaded),
-                          total: formatBytes(ffProgress.total),
-                        })}
-                      </span>
-                    )
-                  )}
+                  <button type="button" className="ob-pill" onClick={() => void checkFfmpeg()}>
+                    {t('tryAgain')}
+                  </button>
                 </div>
               </div>
             )}
@@ -593,38 +320,28 @@ export const OnboardingWindow = () => {
   }
 
   return (
-    <main
-      className={still ? 'ob-root ob-still' : 'ob-root'}
-      data-platform={platform}
-      aria-label={t('windowLabel')}
-    >
-      <OnboardingHero
-        step={step}
-        language={language}
-        screenOn={screenView === 'granted' || screenView === 'pending'}
-      />
+    <main className={still ? 'ob-root ob-still' : 'ob-root'} aria-label={t('windowLabel')}>
+      <OnboardingHero step={step} language={language} />
 
       {index > 0 && (
         <button
           type="button"
           className="ob-corner ob-corner-back app-no-drag"
           aria-label={t('back')}
-          disabled={saving || relaunching}
+          disabled={saving}
           onClick={goBack}
         >
           <IconChevronLeft size={16} />
         </button>
       )}
-      {canDismissOnboarding(step) && (
-        <button
-          type="button"
-          className="ob-corner ob-corner-close app-no-drag"
-          aria-label={t('close')}
-          onClick={() => finish('editor')}
-        >
-          <IconX size={16} />
-        </button>
-      )}
+      <button
+        type="button"
+        className="ob-corner ob-corner-close app-no-drag"
+        aria-label={t('close')}
+        onClick={() => finish('editor')}
+      >
+        <IconX size={16} />
+      </button>
 
       <div
         className="ob-dots"
@@ -646,7 +363,7 @@ export const OnboardingWindow = () => {
             aria-hidden="true"
             inert
           >
-            {renderStep(leaving.step, false)}
+            {renderStep(leaving.step)}
           </section>
         )}
         <section
@@ -655,7 +372,7 @@ export const OnboardingWindow = () => {
           className="ob-pane"
           data-enter={still ? undefined : direction}
         >
-          {renderStep(step, true)}
+          {renderStep(step)}
         </section>
       </div>
 

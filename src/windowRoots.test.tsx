@@ -10,10 +10,8 @@ const stub = (name: string) => {
   return Component;
 };
 
-vi.mock('./components/SplashScreen', () => ({ default: stub('SplashScreen') }));
 vi.mock('./app', () => ({ default: stub('App') }));
 vi.mock('./components/FloatingToolbar', () => ({ FloatingToolbar: stub('FloatingToolbar') }));
-vi.mock('./components/ExportWorker', () => ({ default: stub('ExportWorker') }));
 vi.mock('./components/Teleprompter/Teleprompter', () => ({ Teleprompter: stub('Teleprompter') }));
 vi.mock('./components/WidgetLibrary/_components/SceneOverlay', () => ({
   SceneOverlayWindow: stub('SceneOverlayWindow'),
@@ -35,16 +33,14 @@ const componentName = (node: unknown) =>
   isValidElement(node) ? (node.type as { displayName?: string }).displayName : undefined;
 
 describe('window roots', () => {
-  it('has the splash and onboarding ready without loading anything else', async () => {
-    // Both are shown as soon as the page loads, before any other chunk could arrive.
-    expect(componentName(await loadWindowRoot('splash'))).toBe('SplashScreen');
+  it('has onboarding ready without loading anything else', async () => {
+    // Shown as soon as the page loads, before any other chunk could arrive.
     expect(componentName(await loadWindowRoot('onboarding'))).toBe('OnboardingWindow');
-    expect([...loaded].sort()).toEqual(['OnboardingWindow', 'SplashScreen']);
+    expect([...loaded]).toEqual(['OnboardingWindow']);
   });
 
   it.each([
     ['toolbar', 'FloatingToolbar'],
-    ['export-worker', 'ExportWorker'],
     ['teleprompter', 'Teleprompter'],
     ['scene-overlay', 'SceneOverlayWindow'],
     ['camera-preview', 'CameraPreviewWindow'],
@@ -56,14 +52,10 @@ describe('window roots', () => {
     expect(loaded.has('App')).toBe(false);
   });
 
-  it.each([
-    ['area-selector-screenshot', 'screenshot'],
-    ['area-selector-still', 'screenshot-still'],
-    ['area-selector-record-still', 'record-still'],
-  ])('#%s opens the area selector for %s', async (hash, purpose) => {
-    const node = await loadWindowRoot(hash);
+  it('#area-selector-screenshot opens the area selector for a screenshot', async () => {
+    const node = await loadWindowRoot('area-selector-screenshot');
     expect(componentName(node)).toBe('AreaSelector');
-    expect(isValidElement(node) && (node.props as { purpose?: string }).purpose).toBe(purpose);
+    expect(isValidElement(node) && (node.props as { purpose?: string }).purpose).toBe('screenshot');
   });
 
   it('opens the editor for the main window', async () => {

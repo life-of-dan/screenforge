@@ -609,7 +609,7 @@ const CursorWidgetBody = () => {
                   onValueChange={([v]) =>
                     updateCursor('Adjust click volume', { cursorClickSoundVolume: v / 100 })
                   }
-                  onValueCommit={() => {
+                  onValueCommit={([v]) => {
                     endHistoryGroup('cursor-click-volume');
                     void auditionCursorClickSound(cursorClickSound, v / 100);
                   }}

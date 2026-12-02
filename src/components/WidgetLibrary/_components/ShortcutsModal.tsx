@@ -13,31 +13,19 @@ type ShortcutGroup = {
 type TFunction = (key: string) => string;
 
 /** Only the capture shortcuts that registered: one another app holds doesn't work. */
-const buildCaptureGroup = (
-  live: RegisteredCaptureShortcuts,
-  isMac: boolean,
-  t: TFunction,
-): ShortcutGroup[] => {
+const buildCaptureGroup = (live: RegisteredCaptureShortcuts, t: TFunction): ShortcutGroup[] => {
   const shortcuts = [
     { description: t('takeScreenshot'), accelerator: live.screenshot },
     { description: t('openRecordingToolbar'), accelerator: live.record },
   ].flatMap(({ description, accelerator }) =>
-    accelerator ? [{ description, keys: shortcutKeys(accelerator, isMac) }] : [],
+    accelerator ? [{ description, keys: shortcutKeys(accelerator) }] : [],
   );
   return shortcuts.length > 0 ? [{ label: t('captureAnywhere'), shortcuts }] : [];
 };
 
-const buildGroups = (
-  isMac: boolean,
-  t: TFunction,
-  live: RegisteredCaptureShortcuts,
-): ShortcutGroup[] => {
-  const mod = isMac ? '⌘' : 'Ctrl';
-  const shift = isMac ? '⇧' : 'Shift';
-  const del = isMac ? '⌫' : 'Del';
-
+const buildGroups = (t: TFunction, live: RegisteredCaptureShortcuts): ShortcutGroup[] => {
   return [
-    ...buildCaptureGroup(live, isMac, t),
+    ...buildCaptureGroup(live, t),
     {
       label: t('playback'),
       shortcuts: [{ description: t('playPause'), keys: ['Space'] }],
@@ -45,17 +33,17 @@ const buildGroups = (
     {
       label: t('editing'),
       shortcuts: [
-        { description: t('undo'), keys: [mod, 'Z'] },
-        { description: t('redo'), keys: [mod, shift, 'Z'] },
-        { description: t('splitAtPlayhead'), keys: [mod, 'B'] },
-        { description: t('deleteSelected'), keys: [del] },
+        { description: t('undo'), keys: ['Ctrl', 'Z'] },
+        { description: t('redo'), keys: ['Ctrl', 'Shift', 'Z'] },
+        { description: t('splitAtPlayhead'), keys: ['Ctrl', 'B'] },
+        { description: t('deleteSelected'), keys: ['Del'] },
       ],
     },
     {
       label: t('addEffects'),
       shortcuts: [
         { description: t('addZoom'), keys: ['Z'] },
-        { description: t('addCinematicZoom'), keys: [shift, 'Z'] },
+        { description: t('addCinematicZoom'), keys: ['Shift', 'Z'] },
         { description: t('addText'), keys: ['T'] },
         { description: t('addMask'), keys: ['M'] },
       ],
@@ -64,14 +52,14 @@ const buildGroups = (
       label: t('view'),
       shortcuts: [
         { description: t('toggleFocusMode'), keys: ['`'] },
-        { description: t('captureFrame'), keys: [mod, shift, 'C'] },
+        { description: t('captureFrame'), keys: ['Ctrl', 'Shift', 'C'] },
       ],
     },
     {
       label: t('recording'),
       shortcuts: [
-        { description: t('nextScene'), keys: [mod, isMac ? '⌥' : 'Alt', ']'] },
-        { description: t('prevScene'), keys: [mod, isMac ? '⌥' : 'Alt', '['] },
+        { description: t('nextScene'), keys: ['Ctrl', 'Alt', ']'] },
+        { description: t('prevScene'), keys: ['Ctrl', 'Alt', '['] },
       ],
     },
   ];
@@ -84,9 +72,8 @@ type ShortcutsModalProps = {
 
 export const ShortcutsModal = ({ open, onClose }: ShortcutsModalProps) => {
   const { t } = useTranslation('shortcuts');
-  const isMac = navigator.platform.startsWith('Mac');
   const [liveCaptureShortcuts, setLiveCaptureShortcuts] = useState<RegisteredCaptureShortcuts>({});
-  const groups = buildGroups(isMac, t, liveCaptureShortcuts);
+  const groups = buildGroups(t, liveCaptureShortcuts);
 
   useEffect(() => {
     if (!open) {

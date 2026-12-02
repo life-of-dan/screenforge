@@ -21,12 +21,6 @@ import {
   IconCamera,
   IconPointer,
 } from 'src/lib/icons';
-import {
-  WAYLAND_PICKED_SCREEN_ID,
-  WAYLAND_PICKED_WINDOW_ID,
-} from 'src/lib/recording/waylandPicker';
-import { grabStreamStill } from 'src/lib/recording/streamStill';
-import { cn } from 'src/lib/utils';
 import { formatShortcut } from 'src/lib/captureShortcuts';
 import { readableErrorMessage } from 'src/lib/ipcError';
 import {
@@ -46,9 +40,7 @@ import type {
   DesktopSource,
   DisplayPickerPurpose,
   CursorEvent,
-  CaptureBackend,
   SystemAudioSupport,
-  ToolbarLayout,
   ToolbarShapeRect,
   ScreenshotCaptureRequest,
   RegisteredCaptureShortcuts,
@@ -56,7 +48,6 @@ import type {
   SelectedArea,
   NativeDevice,
 } from '../../types/index';
-import { displaySurfaceOf } from '../../lib/recording/captureSource';
 import { FloatingToolbarMic } from './_components/FloatingToolbarMic';
 import { getSystemAudioNoticeKey } from '../../lib/recording/systemAudio';
 import { FloatingToolbarMenuEmptyState } from './_components/FloatingToolbarMenuEmptyState';
@@ -65,46 +56,10 @@ type SourceTab = 'display' | 'window' | 'area';
 type RecordState = 'idle' | 'countdown' | 'recording' | 'paused';
 
 const VIDEO_STOP_TIMEOUT_MS = 15000;
-// Wayland finalization uploads the webm and transcodes it to H.264, which
-// scales with recording length — allow far longer than the native path.
-const WAYLAND_VIDEO_STOP_TIMEOUT_MS = 10 * 60 * 1000;
-const MIC_STOP_TIMEOUT_MS = 5000;
-const CAMERA_STOP_TIMEOUT_MS = 7000;
-const AUDIO_MERGE_TIMEOUT_MS = 15000;
-const CAMERA_CAPTURE_BITRATE = 4_000_000;
-
-// Linux: setIgnoreMouseEvents' `forward` option is unsupported, so a
-// click-through window would never receive the mouse events the hover
-// detection below relies on. Instead the window's input region (X11 shape) is
-// restricted to the toolbar rects, which the renderer measures and reports —
-// hovering the toolbar expands the shape to the full window (the same
-// "interactive" state macOS/Windows use) and leaving shrinks it back.
-const IS_LINUX = navigator.platform.startsWith('Linux');
-const IS_MAC = navigator.platform.startsWith('Mac');
+// Clicks go through the toolbar's window but where the toolbar is, which the page measures and tells.
 const SHAPE_MEASURE_INTERVAL_MS = 200;
-// Keeps drop shadows and hover affordances inside the drawable region while
-// the shape is shrunken. Tooltips and menus only appear in the hovered
-// full-window state, so they need no extra padding.
+// Room around it, for the handle that shows when it is pointed at.
 const SHAPE_PAD = 24;
-// 'window' layout (native Wayland): room around the pill for its shadow and the drag handle.
-const WINDOW_PAD = 24;
-
-// Prefer hardware-accelerated H.264 over software VP8/VP9 for camera recording.
-// On Apple Silicon, H.264 is encoded by VideoToolbox; VP8 is pure CPU (libvpx).
-const CAMERA_MIME_CANDIDATES = [
-  'video/mp4;codecs=avc1',
-  'video/webm;codecs=h264',
-  'video/webm;codecs=vp9',
-  'video/webm;codecs=vp8',
-];
-
-function chooseCameraRecorderOptions(): MediaRecorderOptions {
-  const mimeType = CAMERA_MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m));
-  return mimeType
-    ? { mimeType, videoBitsPerSecond: CAMERA_CAPTURE_BITRATE }
-    : { videoBitsPerSecond: CAMERA_CAPTURE_BITRATE };
-}
-
 const Divider = () => {
   return <div className="h-6 w-px bg-sf-border-lt" />;
 };
@@ -188,30 +143,6 @@ function resolveSourceIdForTab(
   }
 
   return null;
-}
-
-function pauseMediaRecorder(recorder: MediaRecorder | null, label: string): void {
-  if (!recorder || recorder.state !== 'recording') {
-    return;
-  }
-
-  try {
-    recorder.pause();
-  } catch (error) {
-    console.warn(`[${label}] failed to pause recorder:`, error);
-  }
-}
-
-function resumeMediaRecorder(recorder: MediaRecorder | null, label: string): void {
-  if (!recorder || recorder.state !== 'paused') {
-    return;
-  }
-
-  try {
-    recorder.resume();
-  } catch (error) {
-    console.warn(`[${label}] failed to resume recorder:`, error);
-  }
 }
 
 const IRRELEVANT_WINDOW_NAME_PATTERNS = [
@@ -312,20 +243,18 @@ function getWindowSourceRelevance(source: DesktopSource): number {
   return score;
 }
 
-/** A device of the Rust app's, as the browser would list it. */
+/** A device, as the browser would list it. */
 function asMediaDevice({ id, label }: NativeDevice, kind: MediaDeviceKind): MediaDeviceInfo {
   return { deviceId: id, label, kind, groupId: '', toJSON: () => ({ id, label }) };
 }
 
 /** A global shortcut beside a tooltip label, styled like the editor's hotkey hints. */
 const ShortcutHint = ({ accelerator }: { accelerator?: string }) =>
-  accelerator ? (
-    <span className="ml-1 text-sf-muted">{formatShortcut(accelerator, IS_MAC)}</span>
-  ) : null;
+  accelerator ? <span className="ml-1 text-sf-muted">{formatShortcut(accelerator)}</span> : null;
 
 export const FloatingToolbar = () => {
   const { t } = useTranslation('toolbar');
-  // The Rust app records microphones and cameras itself.
+  // Microphones and cameras are recorded by the app, not by the page.
   const devices = window.screenforge.nativeDevices;
   const [tab, setTab] = useState<SourceTab>('display');
   // One source picker serves both: Video records it, Screenshot grabs a still.
@@ -340,20 +269,13 @@ export const FloatingToolbar = () => {
   // (saving, handing the recording to the editor) the toolbar is still busy.
   // A count, so a second Record click can't end the first one's preparation.
   const [preparingRecordings, setPreparingRecordings] = useState(0);
-  // Wayland: set from a Record or Area click until its countdown starts or it is cancelled
-  // (share dialog, area drawing included), so a second click cannot open another dialog.
-  const pickingShareRef = useRef(false);
-  // Linux: whether recording uses the share dialog is asked on mount; until it answers, Record
-  // and Area wait, or a click could skip the guard above. macOS and Windows never wait.
-  const captureBackendKnownRef = useRef(!navigator.platform.startsWith('Linux'));
   const [isSavingRecording, setIsSavingRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [countdown, setCountdown] = useState(3);
   const [sources, setSources] = useState<DesktopSource[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [selectedSource, setSelectedSource] = useState<DesktopSource | null>(null);
-  // Several monitors (macOS, Windows, X11): Record and Screenshot ask which one, on an overlay
-  // over each. Wayland asks in the system share dialog instead.
+  // Several monitors: Record and Screenshot ask which one, on an overlay over each.
   /** The display picked for the recording about to start. */
   const recordDisplayIdRef = useRef<number | null>(null);
   const [micEnabled, setMicEnabled] = useState(false);
@@ -433,64 +355,14 @@ export const FloatingToolbar = () => {
   // What this recording captures, kept for its window bar (RecordingResult.captureSource).
   const captureSourceRef = useRef<RecordingCaptureSource | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const analyserRafRef = useRef<number | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const recordStateRef = useRef<RecordState>('idle');
   // The recorded display went away while startRecording was still in flight.
   const sourceLostDuringStartRef = useRef(false);
-  // Wayland: from the countdown's end until startRecording() settles, and whether the picked
-  // share was ended from the system meanwhile (the start then stops right after, or fails quietly).
-  const startingRecordingRef = useRef(false);
-  const shareEndedDuringStartRef = useRef(false);
   const micLevelRef = useRef(0);
-  const micUiUpdateTsRef = useRef(0);
-  const cameraStreamRef = useRef<MediaStream | null>(null);
-  const cameraRecorderRef = useRef<MediaRecorder | null>(null);
-  const cameraChunksRef = useRef<Blob[]>([]);
-  // Wayland (Linux): the toolbar records the screen itself from the PipeWire
-  // portal stream — the main process can't grab the screen on Wayland.
-  const captureBackendRef = useRef<CaptureBackend>('native');
-  // Wayland's portal backend: windows are picked in the system share dialog, not listed here.
-  const [portalCapture, setPortalCapture] = useState(false);
-  const screenStreamRef = useRef<MediaStream | null>(null);
-  const screenRecorderRef = useRef<MediaRecorder | null>(null);
-  const screenChunksRef = useRef<Blob[]>([]);
-  const [screenTrack, setScreenTrack] = useState<MediaStreamTrack | null>(null);
-  // Wayland: the screen picked through the capture helper, which records it without the system
-  // pointer (the editor draws the cursor). Chromium's share is the fallback, and is used for windows.
-  const helperShareRef = useRef(false);
   const toolbarRootRef = useRef<HTMLDivElement | null>(null);
   const toolbarInteractiveRef = useRef<boolean | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragControls = useDragControls();
-  // How this window is laid out (electron/modules/app/toolbar-layout.ts). macOS and Windows are
-  // always the full-screen overlay; on Linux, native Wayland gets a window that is just the
-  // toolbar, so ask the main process before drawing.
-  const [layout, setLayout] = useState<ToolbarLayout | null>(() =>
-    navigator.platform.startsWith('Linux') ? null : 'overlay',
-  );
-  useEffect(() => {
-    if (layout !== null) {
-      return;
-    }
-    let live = true;
-    window.screenforge
-      .getToolbarLayout()
-      .then((next) => live && setLayout(next))
-      .catch(() => live && setLayout('overlay'));
-    return () => {
-      live = false;
-    };
-  }, [layout]);
-  const asWindow = layout === 'window';
-  // As a window it only grows downward (Wayland keeps its top-left where the user put it), so its
-  // menus and tooltips open below the pill and never flip up out of the window.
-  const popSide = asWindow ? 'bottom' : 'top';
-  const toolbarWrapperRef = useRef<HTMLDivElement | null>(null);
-
   const windowSources = useMemo(
     () =>
       sources.filter(isRelevantWindowSource).sort((a, b) => {
@@ -505,16 +377,13 @@ export const FloatingToolbar = () => {
 
   /**
    * Several monitors: covers each with an overlay to click the one to capture. Its id; null when
-   * cancelled; undefined when there is nothing to pick (one monitor, or Wayland). The displays are
+   * cancelled; undefined when there is nothing to pick (one monitor). The displays are
    * read now (cheap: nothing is captured), as a monitor may have been plugged in or out since the
    * toolbar opened.
    */
   const pickDisplayToCapture = async (
     purpose: DisplayPickerPurpose,
   ): Promise<number | null | undefined> => {
-    if (captureBackendRef.current === 'wayland-portal') {
-      return undefined;
-    }
     const displays = await window.screenforge.getDisplays().catch(() => []);
     if (displays.length < 2) {
       return undefined;
@@ -597,18 +466,6 @@ export const FloatingToolbar = () => {
 
   useEffect(() => {
     window.screenforge
-      .getCaptureBackend()
-      .then((backend) => {
-        captureBackendRef.current = backend;
-        setPortalCapture(backend === 'wayland-portal');
-      })
-      .catch((err) => {
-        console.error('[recording] could not resolve capture backend:', err);
-      })
-      .finally(() => {
-        captureBackendKnownRef.current = true;
-      });
-    window.screenforge
       .getSystemAudioSupport()
       .then(setSystemAudioSupport)
       .catch((err) => {
@@ -622,66 +479,15 @@ export const FloatingToolbar = () => {
     }
   }, [micEnabled, recordState]);
 
-  const stopAnalyserLoop = useCallback(() => {
-    if (analyserRafRef.current !== null) {
-      cancelAnimationFrame(analyserRafRef.current);
-      analyserRafRef.current = null;
-    }
-    audioCtxRef.current?.close().catch(() => {
-      /* swallow close errors */
-    });
-    audioCtxRef.current = null;
-    micLevelRef.current = 0;
-    micUiUpdateTsRef.current = 0;
-    setMicLevel(0);
-  }, []);
-
-  const startAnalyserLoop = useCallback(
-    (stream: MediaStream) => {
-      stopAnalyserLoop();
-
-      const audioCtx = new AudioContext();
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.85;
-      source.connect(analyser);
-
-      audioCtxRef.current = audioCtx;
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      const tick = () => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        const nextLevel = Math.min(1, avg / 80);
-        micLevelRef.current = nextLevel;
-
-        const now = performance.now();
-        const canUpdateUi =
-          recordStateRef.current === 'idle' && now - micUiUpdateTsRef.current >= 50;
-        if (canUpdateUi) {
-          micUiUpdateTsRef.current = now;
-          setMicLevel((prev) => (Math.abs(prev - nextLevel) < 0.02 ? prev : nextLevel));
-        }
-
-        analyserRafRef.current = requestAnimationFrame(tick);
-      };
-
-      analyserRafRef.current = requestAnimationFrame(tick);
-    },
-    [stopAnalyserLoop],
-  );
-
   const stopMicStream = useCallback(() => {
-    micStreamRef.current?.getTracks().forEach((track) => track.stop());
-    micStreamRef.current = null;
-    stopAnalyserLoop();
-    void devices?.closeMicrophone().catch(() => undefined);
-  }, [devices, stopAnalyserLoop]);
+    micLevelRef.current = 0;
+    setMicLevel(0);
+    void devices.closeMicrophone().catch(() => undefined);
+  }, [devices]);
 
   useEffect(
     () =>
-      devices?.onLevel((level) => {
+      devices.onLevel((level) => {
         micLevelRef.current = level;
         if (recordStateRef.current === 'idle') {
           setMicLevel((prev) => (Math.abs(prev - level) < 0.02 ? prev : level));
@@ -692,10 +498,9 @@ export const FloatingToolbar = () => {
 
   const refreshMicDevices = useCallback(async () => {
     try {
-      const found = devices
-        ? (await devices.microphones()).map((device) => asMediaDevice(device, 'audioinput'))
-        : await navigator.mediaDevices.enumerateDevices();
-      const audioInputs = found.filter((device) => device.kind === 'audioinput');
+      const audioInputs = (await devices.microphones()).map((device) =>
+        asMediaDevice(device, 'audioinput'),
+      );
       setMicDevices(audioInputs);
 
       if (audioInputs.length === 0) {
@@ -712,7 +517,7 @@ export const FloatingToolbar = () => {
           : audioInputs[0].deviceId;
       });
     } catch (err) {
-      console.error('[mic] enumerateDevices failed:', err);
+      console.error('[mic] could not be listed:', err);
       setMicDevices([]);
       setSelectedMicId(null);
     }
@@ -720,10 +525,9 @@ export const FloatingToolbar = () => {
 
   const refreshCameraDevices = useCallback(async () => {
     try {
-      const found = devices
-        ? (await devices.cameras()).map((device) => asMediaDevice(device, 'videoinput'))
-        : await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = found.filter((device) => device.kind === 'videoinput');
+      const videoInputs = (await devices.cameras()).map((device) =>
+        asMediaDevice(device, 'videoinput'),
+      );
       setCameraDevices(videoInputs);
 
       if (videoInputs.length === 0) {
@@ -740,94 +544,17 @@ export const FloatingToolbar = () => {
           : videoInputs[0].deviceId;
       });
     } catch (err) {
-      console.error('[camera] enumerateDevices failed:', err);
+      console.error('[camera] could not be listed:', err);
       setCameraDevices([]);
       setSelectedCameraId(null);
     }
   }, [devices]);
 
-  const ensureRecordingStartPermissions = useCallback(async (): Promise<boolean> => {
-    try {
-      await window.screenforge.prepareRecordingStartPermissions();
-      logToolbarDiagnostic('toolbar.recording.permissions-granted');
-      return true;
-    } catch (err) {
-      logToolbarDiagnostic('toolbar.recording.permissions-failed', {
-        message: getErrorMessage(err),
-      });
-      window.screenforge.systemWarning(getErrorMessage(err));
-      return false;
-    }
-  }, []);
-
-  // Screenshots need screen access only: no cursor tracking, so no Accessibility.
-  const ensureScreenshotPermissions = useCallback(async (): Promise<boolean> => {
-    try {
-      await window.screenforge.prepareScreenshotPermissions();
-      return true;
-    } catch (err) {
-      logToolbarDiagnostic('toolbar.screenshot.permissions-failed', {
-        message: getErrorMessage(err),
-      });
-      window.screenforge.systemWarning(getErrorMessage(err));
-      return false;
-    }
-  }, []);
-
-  const ensureRendererMediaAccess = useCallback(
-    async (permission: 'microphone' | 'camera'): Promise<boolean> => {
-      const statuses = await window.screenforge.getStartupPermissionStatuses().catch(() => null);
-      const currentStatus = statuses?.[permission];
-
-      if (currentStatus === 'granted') {
-        return true;
-      }
-
-      if (currentStatus === 'not-determined' || currentStatus === 'unknown') {
-        const nextStatus = await window.screenforge
-          .requestMediaAccess(permission)
-          .catch(() => 'unknown');
-        return nextStatus === 'granted';
-      }
-
-      return false;
-    },
-    [],
-  );
-
   const startMicStream = useCallback(
     async (deviceId: string | null, fallbackToDefault = true): Promise<boolean> => {
       try {
-        const hasPermission = await ensureRendererMediaAccess('microphone');
-        if (!hasPermission) {
-          setMicEnabled(false);
-          return false;
-        }
-        if (devices) {
-          setSelectedMicId((await devices.openMicrophone(deviceId)).id);
-          setMicEnabled(true);
-          void refreshMicDevices();
-          return true;
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-          },
-          video: false,
-        });
-
-        stopMicStream();
-        micStreamRef.current = stream;
+        setSelectedMicId((await devices.openMicrophone(deviceId)).id);
         setMicEnabled(true);
-
-        const activeTrack = stream.getAudioTracks()[0];
-        const activeDeviceId = activeTrack?.getSettings().deviceId ?? deviceId;
-        if (activeDeviceId) {
-          setSelectedMicId(activeDeviceId);
-        }
-
-        startAnalyserLoop(stream);
         void refreshMicDevices();
         return true;
       } catch (err) {
@@ -835,65 +562,26 @@ export const FloatingToolbar = () => {
           return startMicStream(null, false);
         }
 
-        console.error('[mic] getUserMedia denied:', err);
+        console.error('[mic] could not be opened:', err);
         stopMicStream();
         setMicEnabled(false);
-        const e = err as DOMException;
-        const message =
-          e?.name === 'NotFoundError' || e?.name === 'DevicesNotFoundError'
-            ? t('micNotFound')
-            : t('micDenied');
-        window.screenforge.systemWarning(message);
+        window.screenforge.systemWarning(t('micNotFound'));
         return false;
       }
     },
-    [devices, ensureRendererMediaAccess, refreshMicDevices, startAnalyserLoop, stopMicStream, t],
+    [devices, refreshMicDevices, stopMicStream, t],
   );
 
   const stopCameraPreview = useCallback(() => {
-    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
-    cameraStreamRef.current = null;
     window.screenforge.closeCameraPreview();
-    void devices?.closeCamera().catch(() => undefined);
+    void devices.closeCamera().catch(() => undefined);
   }, [devices]);
 
   const startCameraPreview = useCallback(
     async (deviceId: string | null, fallbackToDefault = true): Promise<boolean> => {
       try {
-        const hasPermission = await ensureRendererMediaAccess('camera');
-        if (!hasPermission) {
-          setCameraEnabled(false);
-          return false;
-        }
-        if (devices) {
-          setSelectedCameraId((await devices.openCamera(deviceId)).id);
-          setCameraEnabled(true);
-          void refreshCameraDevices();
-          return true;
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30, max: 30 },
-            ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-          },
-          audio: false,
-        });
-
-        stopCameraPreview();
-        cameraStreamRef.current = stream;
+        setSelectedCameraId((await devices.openCamera(deviceId)).id);
         setCameraEnabled(true);
-
-        const activeTrack = stream.getVideoTracks()[0];
-        const activeDeviceId = activeTrack?.getSettings().deviceId ?? deviceId;
-        if (activeDeviceId) {
-          setSelectedCameraId(activeDeviceId);
-        }
-
-        window.screenforge.openCameraPreview(activeDeviceId ?? null);
-
         void refreshCameraDevices();
         return true;
       } catch (err) {
@@ -901,18 +589,13 @@ export const FloatingToolbar = () => {
           return startCameraPreview(null, false);
         }
 
-        console.error('[camera] getUserMedia denied:', err);
+        console.error('[camera] could not be opened:', err);
         setCameraEnabled(false);
-        const e = err as DOMException;
-        const message =
-          e?.name === 'NotFoundError' || e?.name === 'DevicesNotFoundError'
-            ? t('cameraNotFound')
-            : t('cameraDenied');
-        window.screenforge.systemWarning(message);
+        window.screenforge.systemWarning(t('cameraNotFound'));
         return false;
       }
     },
-    [devices, ensureRendererMediaAccess, refreshCameraDevices, stopCameraPreview, t],
+    [devices, refreshCameraDevices, t],
   );
 
   useEffect(() => {
@@ -958,7 +641,7 @@ export const FloatingToolbar = () => {
     return () => clearTimeout(t);
   }, [countdown, recordState]);
 
-  // Linux: main process sends this when F9 is pressed or tray stop is clicked.
+  // The app asks for this when F9 is pressed, or Stop in the tray.
   useEffect(() => {
     return window.screenforge.onStopRequested(() => {
       handleStopEvent();
@@ -971,7 +654,7 @@ export const FloatingToolbar = () => {
     }
   });
 
-  useEffect(() => window.screenforge.onPauseRequested?.(() => handlePauseEvent()), []);
+  useEffect(() => window.screenforge.onPauseRequested(() => handlePauseEvent()), []);
 
   // The recorded display was unplugged (or switched off) mid-recording: stop
   // and keep what was captured, and say why instead of failing silently.
@@ -992,98 +675,16 @@ export const FloatingToolbar = () => {
     });
   }, [t]);
 
-  // Wayland: the user can end the capture from the OS screen-share indicator —
-  // treat that like pressing stop.
-  const handlePickedShareEnded = useEffectEvent(() => {
-    if (startingRecordingRef.current) {
-      // The capture is starting: stop once it has (see handleStart).
-      shareEndedDuringStartRef.current = true;
-      return;
-    }
-    if (recordStateRef.current === 'countdown' && !screenRecorderRef.current) {
-      // Ended before recording began: there is nothing to keep.
-      stopWaylandStream();
-      setRecordState('idle');
-      setCountdown(3);
-      return;
-    }
-    if (recordStateRef.current === 'recording' || recordStateRef.current === 'paused') {
-      handleStopEvent();
-    }
-  });
-
-  useEffect(() => {
-    if (!screenTrack) {
-      return;
-    }
-    const onEnded = () => handlePickedShareEnded();
-    screenTrack.addEventListener('ended', onEnded);
-    return () => {
-      screenTrack.removeEventListener('ended', onEnded);
-    };
-  }, [screenTrack]);
-
   useEffect(
-    () =>
-      window.screenforge.onShareEnded?.(() => {
-        if (!helperShareRef.current) {
-          return;
-        }
-        helperShareRef.current = false;
-        handlePickedShareEnded();
-      }),
-    [],
+    () => () => {
+      stopMicStream();
+      stopCameraPreview();
+    },
+    [stopCameraPreview, stopMicStream],
   );
 
-  // Cleanup mic stream and audio context on unmount
-  useEffect(() => {
-    return () => {
-      const recorder = mediaRecorderRef.current;
-      if (recorder && recorder.state !== 'inactive') {
-        try {
-          recorder.stop();
-        } catch (err) {
-          console.error('[audio] recorder stop on unmount failed:', err);
-        }
-      }
-      mediaRecorderRef.current = null;
-      stopMicStream();
-
-      const cameraRecorder = cameraRecorderRef.current;
-      if (cameraRecorder && cameraRecorder.state !== 'inactive') {
-        try {
-          cameraRecorder.stop();
-        } catch (err) {
-          console.error('[camera] recorder stop on unmount failed:', err);
-        }
-      }
-      cameraRecorderRef.current = null;
-      stopCameraPreview();
-
-      const screenRecorder = screenRecorderRef.current;
-      if (screenRecorder && screenRecorder.state !== 'inactive') {
-        try {
-          screenRecorder.stop();
-        } catch (err) {
-          console.error('[screen] recorder stop on unmount failed:', err);
-        }
-      }
-      screenRecorderRef.current = null;
-      screenStreamRef.current?.getTracks().forEach((track) => track.stop());
-      screenStreamRef.current = null;
-      if (helperShareRef.current) {
-        helperShareRef.current = false;
-        void window.screenforge.endShare().catch(() => undefined);
-      }
-    };
-  }, [stopCameraPreview, stopMicStream]);
-
   async function handleStart() {
-    // Wayland: a window is picked in the share dialog, so there is no window: source id; the
-    // portal stream itself is the capture.
-    const pickWindowInDialog = captureBackendRef.current === 'wayland-portal' && tab === 'window';
-    const pickedDisplayId =
-      tab === 'display' && !pickWindowInDialog ? recordDisplayIdRef.current : null;
+    const pickedDisplayId = tab === 'display' ? recordDisplayIdRef.current : null;
     const chosenScreenId = await resolveScreenSourceIdForDisplay(pickedDisplayId);
     if (chosenScreenId === null) {
       logToolbarDiagnostic('toolbar.display.unavailable', { displayId: pickedDisplayId });
@@ -1092,11 +693,8 @@ export const FloatingToolbar = () => {
       window.screenforge.systemWarning(t('displayUnavailable'));
       return;
     }
-    const sourceId = pickWindowInDialog
-      ? resolveSourceIdForTab('display', null, sources)
-      : resolveSourceIdForTab(tab, selectedSource, sources, chosenScreenId ?? null);
+    const sourceId = resolveSourceIdForTab(tab, selectedSource, sources, chosenScreenId ?? null);
     if (!sourceId) {
-      discardWaylandPortalCapture();
       window.screenforge.systemWarning(tab === 'window' ? t('chooseWindow') : t('noDisplaySource'));
       return;
     }
@@ -1110,8 +708,6 @@ export const FloatingToolbar = () => {
     });
 
     sourceLostDuringStartRef.current = false;
-    shareEndedDuringStartRef.current = false;
-    startingRecordingRef.current = true;
     try {
       if (tab === 'window') {
         focusDesktopSourceWindow(selectedSource);
@@ -1124,29 +720,8 @@ export const FloatingToolbar = () => {
         ...(tab === 'window' &&
           selectedSource?.windowTitle && { windowTitle: selectedSource.windowTitle }),
       };
-      if (captureBackendRef.current === 'wayland-portal') {
-        // Picked in the share dialog before the countdown (pickWaylandShare).
-        if (!screenStreamRef.current && !helperShareRef.current) {
-          await openWaylandPortalStream(pickWindowInDialog ? 'window' : 'screen');
-        }
-        try {
-          if (helperShareRef.current) {
-            // The main process records the picked screen through the capture helper.
-            captureSourceRef.current = { kind: tab, displaySurface: 'monitor' };
-            await window.screenforge.startRecording(sourceId, cropArea);
-          } else {
-            startWaylandRecorder();
-            await window.screenforge.startRecording(sourceId, cropArea, { rendererCapture: true });
-          }
-        } catch (err) {
-          discardWaylandPortalCapture();
-          throw err;
-        }
-      } else {
-        await window.screenforge.startRecording(sourceId, cropArea);
-      }
+      await window.screenforge.startRecording(sourceId, cropArea);
     } catch (err) {
-      startingRecordingRef.current = false;
       console.error('[recording] start failed:', err);
       logToolbarDiagnostic('toolbar.recording.start-failed', {
         sourceId,
@@ -1154,14 +729,9 @@ export const FloatingToolbar = () => {
       });
       setRecordState('idle');
       setCountdown(3);
-      // Ending the share while it started is the user's choice, not an error.
-      if (!shareEndedDuringStartRef.current) {
-        window.screenforge.systemWarning(getErrorMessage(err));
-      }
-      shareEndedDuringStartRef.current = false;
+      window.screenforge.systemWarning(getErrorMessage(err));
       return;
     }
-    startingRecordingRef.current = false;
 
     const startupLatencyMs = Date.now() - startedAt;
     logToolbarDiagnostic('toolbar.recording.start-resolved', {
@@ -1173,59 +743,20 @@ export const FloatingToolbar = () => {
     setElapsed(0);
     setRecordState('recording');
     localStorage.setItem('sf:recording-start', Date.now().toString());
-    // On Linux: hides the toolbar window so it doesn't appear in the recording.
-    // Main process replaces it with a system tray icon + F9 shortcut to stop.
+    // It leaves the monitor that is recorded.
     window.screenforge.hideToolbar();
-
-    // Mic level visualisation is unused during recording — stop the RAF/FFT loop.
-    stopAnalyserLoop();
-
-    // Start mic recording if enabled (after FFmpeg is confirmed capturing)
-    if (micEnabled && micStreamRef.current) {
-      audioChunksRef.current = [];
-      const recorder = new MediaRecorder(micStreamRef.current);
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          audioChunksRef.current.push(e.data);
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start(1000);
-    }
-
-    if (cameraEnabled && cameraStreamRef.current) {
-      cameraChunksRef.current = [];
-      const recorder = new MediaRecorder(cameraStreamRef.current, chooseCameraRecorderOptions());
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          cameraChunksRef.current.push(e.data);
-        }
-      };
-      cameraRecorderRef.current = recorder;
-      recorder.start(1000);
-    }
 
     if (sourceLostDuringStartRef.current) {
       sourceLostDuringStartRef.current = false;
-      shareEndedDuringStartRef.current = false;
       recordStateRef.current = 'idle';
       window.screenforge.systemWarning(t('recordingDisplayRemoved'));
-      void handleStop();
-    } else if (shareEndedDuringStartRef.current) {
-      // The share was ended from the system while the capture started: keep what was captured.
-      shareEndedDuringStartRef.current = false;
-      recordStateRef.current = 'idle';
       void handleStop();
     }
   }
 
   async function takePhoto(request: ScreenshotCaptureRequest) {
     try {
-      const outcome = await window.screenforge.captureScreenshot(request);
-      // Wayland: the share dialog was closed without a pick. Nothing to warn about.
-      if (outcome === 'cancelled') {
-        return;
-      }
+      await window.screenforge.captureScreenshot(request);
     } catch (err) {
       window.screenforge.writeDiagnosticLog('toolbar.screenshot.failed', {
         kind: request.kind,
@@ -1236,18 +767,6 @@ export const FloatingToolbar = () => {
   }
 
   async function handleShutterClick() {
-    if (!(await ensureScreenshotPermissions())) {
-      return;
-    }
-    // Wayland: the screen or window is picked in the system share dialog.
-    if (captureBackendRef.current === 'wayland-portal') {
-      await takePhoto(
-        tab === 'window'
-          ? { kind: 'window', sourceId: WAYLAND_PICKED_WINDOW_ID }
-          : { kind: 'display', sourceId: WAYLAND_PICKED_SCREEN_ID },
-      );
-      return;
-    }
     if (tab === 'window' && selectedSource) {
       await takePhoto({ kind: 'window', sourceId: selectedSource.id });
       return;
@@ -1271,16 +790,7 @@ export const FloatingToolbar = () => {
   }
 
   async function handleAreaPhotoClick() {
-    // Wayland: the main process asks for the screen in the share dialog first, then the area is
-    // drawn on a still of it (as the screenshot shortcut does there).
-    if (captureBackendRef.current === 'wayland-portal') {
-      void window.screenforge.takeScreenshot();
-      return;
-    }
     setTab('area');
-    if (!(await ensureScreenshotPermissions())) {
-      return;
-    }
     const displayId = await pickDisplayToCapture('area');
     if (displayId === null) {
       setTab('display');
@@ -1299,17 +809,10 @@ export const FloatingToolbar = () => {
   }
 
   async function handleAreaRecordClick() {
-    if (
-      recordState !== 'idle' ||
-      pickingShareRef.current ||
-      !captureBackendKnownRef.current ||
-      waylandStopPending()
-    ) {
+    if (recordState !== 'idle') {
       return;
     }
 
-    const onPortal = captureBackendRef.current === 'wayland-portal';
-    pickingShareRef.current = onPortal;
     setTab('area');
     setPreparingRecordings((n) => n + 1);
     try {
@@ -1319,21 +822,11 @@ export const FloatingToolbar = () => {
         setIsAppendMode(false);
       }
 
-      const hasRecordingPermissions = await ensureRecordingStartPermissions();
-      if (!hasRecordingPermissions) {
-        return;
-      }
-
-      let area: SelectedArea | null;
-      if (captureBackendRef.current === 'wayland-portal') {
-        area = await pickWaylandArea();
-      } else {
-        const displayId = await pickDisplayToCapture('area');
-        area =
-          displayId === null
-            ? null
-            : await window.screenforge.openAreaSelector('record', displayId ?? null);
-      }
+      const displayId = await pickDisplayToCapture('area');
+      const area =
+        displayId === null
+          ? null
+          : await window.screenforge.openAreaSelector('record', displayId ?? null);
       if (!area) {
         setTab('display');
         return;
@@ -1345,23 +838,12 @@ export const FloatingToolbar = () => {
     } finally {
       // Batched with the countdown above, so busy never dips in between.
       setPreparingRecordings((n) => n - 1);
-      if (onPortal) {
-        pickingShareRef.current = false;
-      }
     }
   }
 
-  /**
-   * Wayland: the last recording is still being saved. Its stop lets the picked share go when it
-   * finishes, which must not be a share picked for the next recording meanwhile.
-   */
-  function waylandStopPending(): boolean {
-    return captureBackendRef.current === 'wayland-portal' && isSavingRecording;
-  }
-
-  /** Rust app: the window pointed at on the screen. Null when none was. */
+  /** The window pointed at on the screen. Null when none was. */
   async function pickWindowOnScreen(): Promise<DesktopSource | null> {
-    const id = await window.screenforge.pickWindow?.().catch(() => null);
+    const id = await window.screenforge.pickWindow().catch(() => null);
     if (!id) {
       return null;
     }
@@ -1374,11 +856,6 @@ export const FloatingToolbar = () => {
   }
 
   async function handleRecordClick() {
-    if (pickingShareRef.current || !captureBackendKnownRef.current || waylandStopPending()) {
-      return;
-    }
-    const onPortal = captureBackendRef.current === 'wayland-portal';
-    pickingShareRef.current = onPortal;
     setPreparingRecordings((n) => n + 1);
     try {
       try {
@@ -1387,22 +864,7 @@ export const FloatingToolbar = () => {
         setIsAppendMode(false);
       }
 
-      const hasRecordingPermissions = await ensureRecordingStartPermissions();
-      if (!hasRecordingPermissions) {
-        return;
-      }
-      if (
-        tab === 'window' &&
-        !selectedSource &&
-        window.screenforge.pickWindow &&
-        !(await pickWindowOnScreen())
-      ) {
-        return;
-      }
-      if (
-        captureBackendRef.current === 'wayland-portal' &&
-        !(await pickWaylandShare(tab === 'window' ? 'window' : 'screen'))
-      ) {
+      if (tab === 'window' && !selectedSource && !(await pickWindowOnScreen())) {
         return;
       }
       let pickedDisplayId: number | null = null;
@@ -1430,24 +892,15 @@ export const FloatingToolbar = () => {
       setRecordState('countdown');
     } finally {
       setPreparingRecordings((n) => n - 1);
-      if (onPortal) {
-        pickingShareRef.current = false;
-      }
     }
   }
 
   function handlePause() {
     if (recordState === 'recording') {
       window.screenforge.pauseRecording();
-      pauseMediaRecorder(mediaRecorderRef.current, 'audio');
-      pauseMediaRecorder(cameraRecorderRef.current, 'camera');
-      pauseMediaRecorder(screenRecorderRef.current, 'screen');
       setRecordState('paused');
     } else {
       window.screenforge.resumeRecording();
-      resumeMediaRecorder(mediaRecorderRef.current, 'audio');
-      resumeMediaRecorder(cameraRecorderRef.current, 'camera');
-      resumeMediaRecorder(screenRecorderRef.current, 'screen');
       startTimeRef.current = Date.now() - elapsed * 1000;
       setRecordState('recording');
     }
@@ -1457,36 +910,6 @@ export const FloatingToolbar = () => {
     setDiscardConfirming(false);
     setRecordState('idle');
 
-    // Stop mic recorder without saving
-    const micRecorder = mediaRecorderRef.current;
-    if (micRecorder && micRecorder.state !== 'inactive') {
-      try {
-        micRecorder.stop();
-      } catch {
-        /* swallow */
-      }
-    }
-    mediaRecorderRef.current = null;
-    audioChunksRef.current = [];
-
-    // Stop camera recorder without saving
-    const camRecorder = cameraRecorderRef.current;
-    if (camRecorder && camRecorder.state !== 'inactive') {
-      try {
-        camRecorder.stop();
-      } catch {
-        /* swallow */
-      }
-    }
-    cameraRecorderRef.current = null;
-    cameraChunksRef.current = [];
-    // The Rust app's camera stays open for the next recording.
-    if (!devices) {
-      stopCameraPreview();
-    }
-
-    discardWaylandPortalCapture();
-
     try {
       await window.screenforge.discardRecording();
     } catch (err) {
@@ -1495,10 +918,6 @@ export const FloatingToolbar = () => {
 
     await window.screenforge.clearAppendMode().catch(() => undefined);
     setIsAppendMode(false);
-
-    if (micEnabled && micStreamRef.current) {
-      startAnalyserLoop(micStreamRef.current);
-    }
 
     logToolbarDiagnostic('toolbar.recording.discarded', { elapsed });
   }
@@ -1527,90 +946,35 @@ export const FloatingToolbar = () => {
     logToolbarDiagnostic('toolbar.recording.processing-emitted');
 
     try {
-      // Stop MediaRecorder and FFmpeg concurrently to minimise drift.
-      // Mic finalization should never block the video from loading forever.
-      const [micResult, cameraResult, videoResult] = await Promise.allSettled([
-        withTimeout(stopMicRecording(), 'Microphone finalization', MIC_STOP_TIMEOUT_MS),
-        withTimeout(stopCameraRecording(), 'Camera finalization', CAMERA_STOP_TIMEOUT_MS),
-        withTimeout(
-          stopVideoRecording(),
-          'Video finalization',
-          captureBackendRef.current === 'wayland-portal'
-            ? WAYLAND_VIDEO_STOP_TIMEOUT_MS
-            : VIDEO_STOP_TIMEOUT_MS,
-        ),
-      ]);
-
-      if (videoResult.status === 'rejected') {
-        throw videoResult.reason;
-      }
-
       const {
         mouseData,
         recordingArea,
         captureBoundsTimeline,
         filePath,
-        hasEmbeddedAudio: sourceHasEmbeddedAudio,
+        hasEmbeddedAudio,
         startTime,
         durationMs,
         areaCrop,
-      } = videoResult.value;
+        cameraPath,
+      } = await withTimeout(
+        window.screenforge.stopRecording(),
+        'Video finalization',
+        VIDEO_STOP_TIMEOUT_MS,
+      );
       // Use the probed media duration as the authoritative timeline length.
       // durationMs = effectiveDurationMs from stopRecording(), which uses ffprobe on the
       // actual file. Falling back to elapsed (wall time) would make the timeline longer than
       // the video when the OS terminates the capture stream early, causing the playhead to
       // jump to the end as soon as video.ended fires.
       const duration = durationMs > 0 ? durationMs / 1000 : elapsed;
-      const audioPath = micResult.status === 'fulfilled' ? micResult.value : null;
-      const cameraPath =
-        videoResult.value.cameraPath ??
-        (cameraResult.status === 'fulfilled' ? cameraResult.value : null);
-
-      if (micResult.status === 'rejected') {
-        console.error('[audio] mic stop failed:', micResult.reason);
-        logToolbarDiagnostic('toolbar.recording.mic-stop-failed', {
-          message: getErrorMessage(micResult.reason),
-        });
-      }
-      if (cameraResult.status === 'rejected') {
-        console.error('[camera] camera stop failed:', cameraResult.reason);
-        logToolbarDiagnostic('toolbar.recording.camera-stop-failed', {
-          message: getErrorMessage(cameraResult.reason),
-        });
-        window.screenforge.systemWarning(t('cameraCaptureFailed'));
-      }
-
-      let finalPath = filePath;
-      let timelineAudioPath = audioPath;
-      let hasEmbeddedAudio = sourceHasEmbeddedAudio;
-      if (audioPath) {
-        try {
-          finalPath = await withTimeout(
-            window.screenforge.mergeAudio(filePath, audioPath),
-            'Audio merge',
-            AUDIO_MERGE_TIMEOUT_MS,
-          );
-          if (finalPath !== filePath) {
-            timelineAudioPath = finalPath;
-          }
-          hasEmbeddedAudio = true;
-        } catch (err) {
-          console.error('[audio] merge failed, using video-only output:', err);
-          logToolbarDiagnostic('toolbar.recording.audio-merge-failed', {
-            message: getErrorMessage(err),
-          });
-        }
-      }
-
       logToolbarDiagnostic('toolbar.recording.finished-emitted', {
-        filePath: finalPath,
+        filePath,
         duration,
-        audioPath: timelineAudioPath,
         hasEmbeddedAudio,
         cameraPath,
       });
       window.screenforge.recordingFinished({
-        filePath: finalPath,
+        filePath,
         mouseData: mouseData as CursorEvent[],
         duration,
         startTime,
@@ -1618,7 +982,6 @@ export const FloatingToolbar = () => {
         captureBoundsTimeline,
         areaCrop,
         hasEmbeddedAudio,
-        audioPath: timelineAudioPath ?? undefined,
         cameraPath: cameraPath ?? undefined,
         ...(captureSource && { captureSource }),
       });
@@ -1631,9 +994,6 @@ export const FloatingToolbar = () => {
       setIsSavingRecording(false);
       await window.screenforge.clearAppendMode().catch(() => undefined);
       setIsAppendMode(false);
-      if (micEnabled && micStreamRef.current) {
-        startAnalyserLoop(micStreamRef.current);
-      }
     }
   }
 
@@ -1727,288 +1087,6 @@ export const FloatingToolbar = () => {
     }
   }
 
-  // ── Wayland portal capture (Linux) ─────────────────────────────────────────
-  // On Wayland the main process cannot grab the screen; the toolbar records
-  // the PipeWire portal stream with MediaRecorder and hands the webm to the
-  // main process at stop time for transcoding.
-
-  function stopWaylandStream(): void {
-    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
-    screenStreamRef.current = null;
-    setScreenTrack(null);
-    if (helperShareRef.current) {
-      helperShareRef.current = false;
-      void window.screenforge.endShare().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Wayland: opens the OS share dialog on its screens or (from the Window tab) its windows, so the
-   * user picks what to record before the countdown. Resolves false when nothing was picked.
-   */
-  async function pickWaylandShare(kind: 'screen' | 'window'): Promise<boolean> {
-    try {
-      await openWaylandPortalStream(kind);
-      return true;
-    } catch (err) {
-      stopWaylandStream();
-      // Closing the dialog without a pick is a choice, not an error.
-      if (!(err instanceof DOMException && err.name === 'NotAllowedError')) {
-        console.error('[recording] share dialog failed:', err);
-        window.screenforge.systemWarning(getErrorMessage(err));
-      }
-      logToolbarDiagnostic('toolbar.recording.share-not-picked', {
-        kind,
-        message: getErrorMessage(err),
-      });
-      return false;
-    }
-  }
-
-  /**
-   * Wayland: the screen is picked in the share dialog first, then the area is drawn on a still
-   * of it (a selector over the live screen could land on any monitor). Null when either is
-   * cancelled; the picked screen is let go then.
-   */
-  async function pickWaylandArea(): Promise<SelectedArea | null> {
-    if (!(await pickWaylandShare('screen'))) {
-      return null;
-    }
-    try {
-      const stream = screenStreamRef.current;
-      if (helperShareRef.current) {
-        const still = await window.screenforge.screenStill();
-        const area = await window.screenforge.selectAreaOnStill(still);
-        // The share may have been ended from the system indicator while the area was drawn.
-        if (area && helperShareRef.current) {
-          return area;
-        }
-      } else if (stream) {
-        const area = await window.screenforge.selectAreaOnStill(await grabStreamStill(stream));
-        // The share may have been ended from the system indicator while the area was drawn.
-        const stillShared =
-          screenStreamRef.current === stream &&
-          stream.getVideoTracks().some((track) => track.readyState === 'live');
-        if (area && stillShared) {
-          return area;
-        }
-      }
-    } catch (err) {
-      console.error('[recording] drawing the area on the picked screen failed:', err);
-      // Ended from the system indicator: the user stopped it, nothing to warn about.
-      const shared =
-        helperShareRef.current ||
-        screenStreamRef.current?.getVideoTracks().some((track) => track.readyState === 'live');
-      if (shared) {
-        window.screenforge.systemWarning(getErrorMessage(err));
-      }
-    }
-    stopWaylandStream();
-    return null;
-  }
-
-  async function openWaylandPortalStream(kind: 'screen' | 'window'): Promise<void> {
-    if (kind === 'screen') {
-      // The capture helper shares the screen without the system pointer, so the editor's drawn
-      // cursor is the only one; Chromium's share below always paints the pointer in.
-      const pick = await window.screenforge.pickScreen();
-      if (pick === 'picked') {
-        helperShareRef.current = true;
-        return;
-      }
-      if (pick === 'cancelled') {
-        throw new DOMException('The share dialog was closed.', 'NotAllowedError');
-      }
-    }
-    // Stored before the share request below reads it.
-    await window.screenforge.setShareKind(kind);
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      audio: false,
-      video: { frameRate: { ideal: 60, max: 60 } },
-    });
-    screenStreamRef.current = stream;
-    // Tracked via state so the track-ended effect below can react when the
-    // user ends the capture from the OS screen-share indicator.
-    const [videoTrack] = stream.getVideoTracks();
-    setScreenTrack(videoTrack ?? null);
-  }
-
-  /** Records the stream picked in the share dialog, once the countdown is over. */
-  function startWaylandRecorder(): void {
-    const stream = screenStreamRef.current;
-    if (!stream) {
-      throw new Error('Nothing was picked to record.');
-    }
-    screenChunksRef.current = [];
-    const [videoTrack] = stream.getVideoTracks();
-    // The portal, not the toolbar, decides what's shared: a tab, a window or a screen.
-    const displaySurface = displaySurfaceOf(videoTrack);
-    if (displaySurface) {
-      captureSourceRef.current = {
-        kind: displaySurface === 'monitor' ? 'display' : 'window',
-        displaySurface,
-      };
-    }
-
-    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8'].find((candidate) =>
-      MediaRecorder.isTypeSupported(candidate),
-    );
-    const settings = videoTrack?.getSettings();
-    const pixels =
-      (settings?.width ?? window.screen.width * window.devicePixelRatio) *
-      (settings?.height ?? window.screen.height * window.devicePixelRatio);
-    const videoBitsPerSecond = Math.min(40_000_000, Math.max(8_000_000, Math.round(pixels * 4)));
-
-    const recorder = new MediaRecorder(stream, {
-      ...(mimeType ? { mimeType } : {}),
-      videoBitsPerSecond,
-    });
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        screenChunksRef.current.push(e.data);
-      }
-    };
-    screenRecorderRef.current = recorder;
-    recorder.start(1000);
-  }
-
-  async function stopWaylandPortalCapture(): Promise<{
-    webmPath: string;
-    width?: number;
-    height?: number;
-  } | null> {
-    const recorder = screenRecorderRef.current;
-    if (!recorder || recorder.state === 'inactive') {
-      stopWaylandStream();
-      return null;
-    }
-
-    const [videoTrack] = screenStreamRef.current?.getVideoTracks() ?? [];
-    const settings = videoTrack?.getSettings();
-
-    return new Promise((resolve, reject) => {
-      recorder.addEventListener(
-        'stop',
-        async () => {
-          const blob = new Blob(screenChunksRef.current, { type: 'video/webm' });
-          screenChunksRef.current = [];
-          screenRecorderRef.current = null;
-          stopWaylandStream();
-
-          try {
-            if (blob.size === 0) {
-              throw new Error('Screen capture did not produce any video data.');
-            }
-            const buffer = await blob.arrayBuffer();
-            const webmPath = await window.screenforge.saveRecording(buffer);
-            resolve({ webmPath, width: settings?.width, height: settings?.height });
-          } catch (err) {
-            reject(err);
-          }
-        },
-        { once: true },
-      );
-
-      recorder.requestData();
-      recorder.stop();
-    });
-  }
-
-  function discardWaylandPortalCapture(): void {
-    const recorder = screenRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      try {
-        recorder.stop();
-      } catch {
-        /* swallow */
-      }
-    }
-    screenRecorderRef.current = null;
-    screenChunksRef.current = [];
-    stopWaylandStream();
-  }
-
-  async function stopVideoRecording(): Promise<
-    Awaited<ReturnType<typeof window.screenforge.stopRecording>>
-  > {
-    if (captureBackendRef.current === 'wayland-portal') {
-      if (!screenRecorderRef.current) {
-        // Recorded through the capture helper: the share is let go only once the main process
-        // has finished the file.
-        try {
-          return await window.screenforge.stopRecording();
-        } finally {
-          stopWaylandStream();
-        }
-      }
-      const rendererCapture = await stopWaylandPortalCapture();
-      return window.screenforge.stopRecording(rendererCapture ?? undefined);
-    }
-    return window.screenforge.stopRecording();
-  }
-
-  async function stopMicRecording(): Promise<string | null> {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder || recorder.state === 'inactive') {
-      return null;
-    }
-
-    return new Promise<string | null>((resolve) => {
-      recorder.addEventListener(
-        'stop',
-        async () => {
-          const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-          audioChunksRef.current = [];
-          mediaRecorderRef.current = null;
-
-          try {
-            const buffer = await blob.arrayBuffer();
-            const audioPath = await window.screenforge.saveAudioCapture(buffer);
-            resolve(audioPath);
-          } catch (err) {
-            console.error('[audio] saveAudioCapture failed:', err);
-            resolve(null);
-          }
-        },
-        { once: true },
-      );
-
-      recorder.requestData();
-      recorder.stop();
-    });
-  }
-
-  async function stopCameraRecording(): Promise<string | null> {
-    const recorder = cameraRecorderRef.current;
-    if (!recorder || recorder.state === 'inactive') {
-      return null;
-    }
-
-    return new Promise<string | null>((resolve) => {
-      recorder.addEventListener(
-        'stop',
-        async () => {
-          const blob = new Blob(cameraChunksRef.current, { type: 'video/webm' });
-          cameraChunksRef.current = [];
-          cameraRecorderRef.current = null;
-
-          try {
-            const buffer = await blob.arrayBuffer();
-            const cameraPath = await window.screenforge.saveCameraCapture(buffer);
-            resolve(cameraPath);
-          } catch (err) {
-            console.error('[camera] saveCameraCapture failed:', err);
-            resolve(null);
-          }
-        },
-        { once: true },
-      );
-
-      recorder.requestData();
-      recorder.stop();
-    });
-  }
-
   const pillVisible = tab === 'window' && !!selectedSource;
   const activeWindowSource = pillVisible ? selectedSource : null;
   const cameraLocked = recordState !== 'idle';
@@ -2058,35 +1136,23 @@ export const FloatingToolbar = () => {
   }, [windowMenuOpen, micMenuOpen, cameraMenuOpen, overlayActive, setToolbarMouseInteractivity]);
 
   useEffect(() => {
-    if (!IS_LINUX || layout !== 'overlay') {
-      return;
-    }
-
     let lastSent = '';
 
     const measure = () => {
       const rects: ToolbarShapeRect[] = [];
 
-      // The Rust app's shape does not clip drawing, and its toolbar can stay while recording.
-      if (recordState !== 'idle' && !devices) {
-        // Countdown draws the full-screen area dim overlay, and shape clips
-        // drawing as well as input. During actual recording the window is
-        // hidden anyway (tray mode), so the full shape is inert.
-        rects.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
-      } else {
-        document.querySelectorAll('[data-toolbar-interactive="true"]').forEach((el) => {
-          const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) {
-            return;
-          }
-          rects.push({
-            x: Math.max(0, Math.round(rect.left) - SHAPE_PAD),
-            y: Math.max(0, Math.round(rect.top) - SHAPE_PAD),
-            width: Math.round(rect.width) + SHAPE_PAD * 2,
-            height: Math.round(rect.height) + SHAPE_PAD * 2,
-          });
+      document.querySelectorAll('[data-toolbar-interactive="true"]').forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+          return;
+        }
+        rects.push({
+          x: Math.max(0, Math.round(rect.left) - SHAPE_PAD),
+          y: Math.max(0, Math.round(rect.top) - SHAPE_PAD),
+          width: Math.round(rect.width) + SHAPE_PAD * 2,
+          height: Math.round(rect.height) + SHAPE_PAD * 2,
         });
-      }
+      });
 
       const key = JSON.stringify(rects);
       if (key === lastSent) {
@@ -2097,80 +1163,24 @@ export const FloatingToolbar = () => {
     };
 
     // Poll: framer-motion transforms and layout animations move the toolbar
-    // without firing events we could subscribe to. The main process defers
-    // applying new rects while the window is in its hovered full-window
-    // state, so this never mutates the shape mid-gesture.
+    // without firing events we could subscribe to.
     measure();
     const intervalId = window.setInterval(measure, SHAPE_MEASURE_INTERVAL_MS);
 
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [devices, layout, recordState]);
-
-  // 'window' layout: keep the window just big enough for the pill and whatever menu or tooltip
-  // is open below it. Measured every frame (cheap: a few rects) so a menu never shows clipped.
-  useEffect(() => {
-    if (!asWindow) {
-      return;
-    }
-    let frame = 0;
-    let lastSent = '';
-    const measure = () => {
-      let right = 0;
-      let bottom = 0;
-      const parts = [
-        toolbarWrapperRef.current,
-        ...document.querySelectorAll('[data-radix-popper-content-wrapper]'),
-      ];
-      for (const part of parts) {
-        const rect = part?.getBoundingClientRect();
-        if (!rect || rect.width <= 0 || rect.height <= 0) {
-          continue;
-        }
-        right = Math.max(right, rect.right);
-        bottom = Math.max(bottom, rect.bottom);
-      }
-      if (right > 0 && bottom > 0) {
-        const size = {
-          width: Math.ceil(right + WINDOW_PAD),
-          height: Math.ceil(bottom + WINDOW_PAD),
-        };
-        const key = `${size.width}x${size.height}`;
-        if (key !== lastSent) {
-          lastSent = key;
-          window.screenforge.setToolbarSize(size);
-        }
-      }
-      frame = requestAnimationFrame(measure);
-    };
-    frame = requestAnimationFrame(measure);
-    return () => cancelAnimationFrame(frame);
-  }, [asWindow]);
-
-  if (layout === null) {
-    return null;
-  }
+  }, []);
 
   return (
     <div
       ref={containerRef}
-      className={
-        asWindow
-          ? 'relative flex h-full w-full items-start justify-start bg-transparent'
-          : 'relative flex h-full w-full items-end justify-center pb-10 bg-transparent'
-      }
-      style={asWindow ? { padding: WINDOW_PAD, paddingTop: 0 } : undefined}
+      className="relative flex h-full w-full items-end justify-center pb-10 bg-transparent"
     >
       {/* Area recording indicator — dims outside the selected region during countdown/recording/paused */}
       <AnimatePresence>
-        {!asWindow &&
-          (recordState === 'countdown' ||
-            recordState === 'recording' ||
-            recordState === 'paused') &&
-          selectedArea &&
-          // Drawn on a still (Wayland): in the still's pixels, not this window's.
-          !selectedArea.frame && (
+        {(recordState === 'countdown' || recordState === 'recording' || recordState === 'paused') &&
+          selectedArea && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -2191,9 +1201,7 @@ export const FloatingToolbar = () => {
       </AnimatePresence>
 
       <motion.div
-        ref={toolbarWrapperRef}
-        // As a window, the drag handle moves the window itself (below), not the pill inside it.
-        drag={!asWindow}
+        drag
         dragControls={dragControls}
         dragListener={false}
         dragMomentum={false}
@@ -2208,20 +1216,12 @@ export const FloatingToolbar = () => {
       >
         <div
           onPointerDown={(e) => {
-            if (asWindow) {
-              return;
-            }
             e.preventDefault();
             dragControls.start(e);
           }}
           data-toolbar-interactive="true"
           data-toolbar-drag-handle=""
-          className={cn(
-            'absolute top-0 left-1/2 -translate-x-1/2 flex cursor-grab flex-col items-center gap-1 px-4 py-1 transition-opacity group-hover:opacity-100',
-            // As a window the handle is a drag region, moving the window itself; it gets no
-            // hover events, so it stays faintly visible.
-            asWindow ? 'app-drag opacity-60' : 'opacity-0',
-          )}
+          className="absolute top-0 left-1/2 -translate-x-1/2 flex cursor-grab flex-col items-center gap-1 px-4 py-1 opacity-0 transition-opacity group-hover:opacity-100"
         >
           <div className="flex gap-1">
             <div className="h-1 w-1 rounded-full bg-[#6b6b6b]" />
@@ -2285,9 +1285,7 @@ export const FloatingToolbar = () => {
                         <IconX size={15} />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                      {t('minimizeToDock')}
-                    </TooltipContent>
+                    <TooltipContent side="top">{t('minimizeToDock')}</TooltipContent>
                   </Tooltip>
 
                   {/* Home */}
@@ -2307,9 +1305,7 @@ export const FloatingToolbar = () => {
                         <IconHome size={15} />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                      {t('home')}
-                    </TooltipContent>
+                    <TooltipContent side="top">{t('home')}</TooltipContent>
                   </Tooltip>
 
                   <div className="mx-3">
@@ -2356,7 +1352,7 @@ export const FloatingToolbar = () => {
                             </span>
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                        <TooltipContent side="top">
                           {mode === 'video' ? t('captureModeVideo') : t('captureModeScreenshot')}
                           <ShortcutHint
                             accelerator={
@@ -2388,146 +1384,114 @@ export const FloatingToolbar = () => {
                           <IconDeviceDesktop size={16} />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                        {t('display')}
-                      </TooltipContent>
+                      <TooltipContent side="top">{t('display')}</TooltipContent>
                     </Tooltip>
 
-                    {portalCapture ? (
-                      // Wayland: no list to show (apps cannot see other apps' windows there);
-                      // the window is picked in the share dialog when recording starts.
+                    <DropdownMenu
+                      onOpenChange={(open) => {
+                        setWindowMenuOpen(open);
+                        if (open) {
+                          setSources([]);
+                          setSourcesLoading(true);
+                          window.screenforge.getSources().then((s) => {
+                            setSources(s);
+                            setSourcesLoading(false);
+                          });
+                        } else {
+                          setSourcesLoading(false);
+                        }
+                      }}
+                    >
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('window')}
-                            onClick={() => setTab('window')}
-                            className={`${toolbarButtonCls} ${tabCls(tab === 'window')}`}
-                          >
-                            <IconAppWindow size={16} />
-                          </Button>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('window')}
+                              onClick={() => setTab('window')}
+                              className={`${toolbarButtonCls} ${tabCls(tab === 'window')}`}
+                            >
+                              <IconAppWindow size={16} />
+                            </Button>
+                          </DropdownMenuTrigger>
                         </TooltipTrigger>
-                        <TooltipContent
-                          side={popSide}
-                          avoidCollisions={!asWindow}
-                          className="max-w-[180px] text-center"
-                        >
-                          {t('windowPickOnRecord')}
+                        <TooltipContent side="top">
+                          {tab === 'window' && selectedSource
+                            ? getWindowSourcePrimaryLabel(selectedSource)
+                            : t('window')}
                         </TooltipContent>
                       </Tooltip>
-                    ) : (
-                      <DropdownMenu
-                        onOpenChange={(open) => {
-                          setWindowMenuOpen(open);
-                          if (open) {
-                            setSources([]);
-                            setSourcesLoading(true);
-                            window.screenforge.getSources().then((s) => {
-                              setSources(s);
-                              setSourcesLoading(false);
-                            });
-                          } else {
-                            setSourcesLoading(false);
-                          }
-                        }}
-                      >
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={t('window')}
-                                onClick={() => setTab('window')}
-                                className={`${toolbarButtonCls} ${tabCls(tab === 'window')}`}
-                              >
-                                <IconAppWindow size={16} />
-                              </Button>
-                            </DropdownMenuTrigger>
-                          </TooltipTrigger>
-                          <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                            {tab === 'window' && selectedSource
-                              ? getWindowSourcePrimaryLabel(selectedSource)
-                              : t('window')}
-                          </TooltipContent>
-                        </Tooltip>
 
-                        <DropdownMenuContent
-                          side={popSide}
-                          avoidCollisions={!asWindow}
-                          sideOffset={10}
-                          align="center"
-                          className={cn('min-w-[240px]', devices ? 'max-h-96' : 'max-h-56')}
-                        >
-                          {window.screenforge.pickWindow && (
-                            <DropdownMenuItem onSelect={() => void pickWindowOnScreen()}>
-                              <IconPointer size={14} className="shrink-0" />
-                              <span className="truncate">{t('windowPick')}</span>
-                            </DropdownMenuItem>
-                          )}
-                          {sourcesLoading ? (
-                            <div className="flex items-center justify-center py-8">
-                              <Spinner className="size-4 text-sf-border fill-sf-primary" />
-                            </div>
-                          ) : windowSources.length === 0 ? (
-                            <FloatingToolbarMenuEmptyState
-                              icon={<IconAppWindow size={16} />}
-                              title={t('noWindows_title')}
-                              description={t('noWindows_desc')}
-                            />
-                          ) : (
-                            windowSources.map((src) => (
-                              <DropdownMenuItem
-                                key={src.id}
-                                textValue={[
-                                  getWindowSourcePrimaryLabel(src),
-                                  getWindowSourceSubtitle(src, duplicateWindowAppCounts),
-                                ]
-                                  .filter(Boolean)
-                                  .join(' ')}
-                                onSelect={() => {
-                                  setSelectedSource(src);
-                                  setTab('window');
-                                  focusDesktopSourceWindow(src);
-                                }}
-                                className={
-                                  selectedSource?.id === src.id ? 'bg-[#17171c] font-medium' : ''
-                                }
-                              >
-                                {src.thumbnail && devices && (
-                                  <img
-                                    src={src.thumbnail}
-                                    alt=""
-                                    className="h-9 w-14 shrink-0 rounded-sm object-cover"
-                                  />
-                                )}
-                                {src.appIcon && (
-                                  <img
-                                    src={src.appIcon}
-                                    alt=""
-                                    className="h-4 w-4 shrink-0 rounded-sm"
-                                  />
-                                )}
-                                <div className="flex min-w-0 flex-1 flex-col">
-                                  <span className="truncate">
-                                    {getWindowSourcePrimaryLabel(src)}
+                      <DropdownMenuContent
+                        side="top"
+                        sideOffset={10}
+                        align="center"
+                        className="max-h-96 min-w-[240px]"
+                      >
+                        <DropdownMenuItem onSelect={() => void pickWindowOnScreen()}>
+                          <IconPointer size={14} className="shrink-0" />
+                          <span className="truncate">{t('windowPick')}</span>
+                        </DropdownMenuItem>
+                        {sourcesLoading ? (
+                          <div className="flex items-center justify-center py-8">
+                            <Spinner className="size-4 text-sf-border fill-sf-primary" />
+                          </div>
+                        ) : windowSources.length === 0 ? (
+                          <FloatingToolbarMenuEmptyState
+                            icon={<IconAppWindow size={16} />}
+                            title={t('noWindows_title')}
+                            description={t('noWindows_desc')}
+                          />
+                        ) : (
+                          windowSources.map((src) => (
+                            <DropdownMenuItem
+                              key={src.id}
+                              textValue={[
+                                getWindowSourcePrimaryLabel(src),
+                                getWindowSourceSubtitle(src, duplicateWindowAppCounts),
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                              onSelect={() => {
+                                setSelectedSource(src);
+                                setTab('window');
+                                focusDesktopSourceWindow(src);
+                              }}
+                              className={
+                                selectedSource?.id === src.id ? 'bg-[#17171c] font-medium' : ''
+                              }
+                            >
+                              {src.thumbnail && (
+                                <img
+                                  src={src.thumbnail}
+                                  alt=""
+                                  className="h-9 w-14 shrink-0 rounded-sm object-cover"
+                                />
+                              )}
+                              {src.appIcon && (
+                                <img
+                                  src={src.appIcon}
+                                  alt=""
+                                  className="h-4 w-4 shrink-0 rounded-sm"
+                                />
+                              )}
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                <span className="truncate">{getWindowSourcePrimaryLabel(src)}</span>
+                                {getWindowSourceSubtitle(src, duplicateWindowAppCounts) && (
+                                  <span className="truncate text-xs text-sf-secondary">
+                                    {getWindowSourceSubtitle(src, duplicateWindowAppCounts)}
                                   </span>
-                                  {getWindowSourceSubtitle(src, duplicateWindowAppCounts) && (
-                                    <span className="truncate text-xs text-sf-secondary">
-                                      {getWindowSourceSubtitle(src, duplicateWindowAppCounts)}
-                                    </span>
-                                  )}
-                                </div>
-                                {selectedSource?.id === src.id && (
-                                  <IconCheck size={12} className="shrink-0 text-primary" />
                                 )}
-                              </DropdownMenuItem>
-                            ))
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
+                              </div>
+                              {selectedSource?.id === src.id && (
+                                <IconCheck size={12} className="shrink-0 text-primary" />
+                              )}
+                            </DropdownMenuItem>
+                          ))
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
 
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -2545,7 +1509,7 @@ export const FloatingToolbar = () => {
                           <IconCrop size={16} />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                      <TooltipContent side="top">
                         {t('area')}
                         {captureMode === 'photo' && (
                           <ShortcutHint accelerator={captureShortcuts.screenshot} />
@@ -2639,8 +1603,6 @@ export const FloatingToolbar = () => {
                               systemAudioNoticeKey ? t(systemAudioNoticeKey) : null
                             }
                             onMenuOpenChange={setMicMenuOpen}
-                            popSide={popSide}
-                            avoidCollisions={!asWindow}
                             onToggle={handleMicToggle}
                             onSelectMicDevice={(deviceId) => {
                               void handleMicDeviceSelect(deviceId);
@@ -2680,7 +1642,7 @@ export const FloatingToolbar = () => {
                                   )}
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                              <TooltipContent side="top">
                                 {cameraLocked
                                   ? t('cameraLocked')
                                   : cameraLoading
@@ -2714,7 +1676,7 @@ export const FloatingToolbar = () => {
                                     </Button>
                                   </DropdownMenuTrigger>
                                 </TooltipTrigger>
-                                <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                                <TooltipContent side="top">
                                   {selectedCamera?.label
                                     ? t('cameraSourceLabel', { label: selectedCamera.label })
                                     : t('cameraSource')}
@@ -2722,8 +1684,7 @@ export const FloatingToolbar = () => {
                               </Tooltip>
 
                               <DropdownMenuContent
-                                side={popSide}
-                                avoidCollisions={!asWindow}
+                                side="top"
                                 sideOffset={10}
                                 align="center"
                                 className="min-w-[220px] max-h-56"
@@ -2780,13 +1741,10 @@ export const FloatingToolbar = () => {
                                   </Button>
                                 </DropdownMenuTrigger>
                               </TooltipTrigger>
-                              <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                                {t('moreOptions')}
-                              </TooltipContent>
+                              <TooltipContent side="top">{t('moreOptions')}</TooltipContent>
                             </Tooltip>
                             <DropdownMenuContent
-                              side={popSide}
-                              avoidCollisions={!asWindow}
+                              side="top"
                               sideOffset={10}
                               align="center"
                               className="min-w-[180px]"
@@ -2833,9 +1791,7 @@ export const FloatingToolbar = () => {
                             : handleRecordClick());
                         }}
                         aria-label={captureMode === 'photo' ? t('takeScreenshot') : t('record')}
-                        disabled={
-                          (tab === 'window' && !selectedSource && !portalCapture) || tab === 'area'
-                        }
+                        disabled={(tab === 'window' && !selectedSource) || tab === 'area'}
                         className={`${toolbarButtonCls} relative flex h-9 w-9 cursor-pointer items-center justify-center overflow-visible rounded-full bg-transparent p-0 transition-transform hover:bg-transparent active:scale-95 disabled:opacity-40`}
                       >
                         {/* The button's fill morphs red ↔ white on the same
@@ -2888,7 +1844,7 @@ export const FloatingToolbar = () => {
                         </AnimatePresence>
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                    <TooltipContent side="top">
                       {captureMode === 'photo' ? t('takeScreenshot') : t('record')}
                     </TooltipContent>
                   </Tooltip>
@@ -2965,9 +1921,7 @@ export const FloatingToolbar = () => {
                               <IconCheck size={13} />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                            {t('ariaConfirmDiscard')}
-                          </TooltipContent>
+                          <TooltipContent side="top">{t('ariaConfirmDiscard')}</TooltipContent>
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -2980,9 +1934,7 @@ export const FloatingToolbar = () => {
                               <IconX size={13} />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                            {t('ariaCancelDiscard')}
-                          </TooltipContent>
+                          <TooltipContent side="top">{t('ariaCancelDiscard')}</TooltipContent>
                         </Tooltip>
                       </motion.div>
                     ) : (
@@ -3006,9 +1958,7 @@ export const FloatingToolbar = () => {
                               <IconTrash size={14} />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                            {t('discardRecording')}
-                          </TooltipContent>
+                          <TooltipContent side="top">{t('discardRecording')}</TooltipContent>
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
@@ -3026,7 +1976,7 @@ export const FloatingToolbar = () => {
                               )}
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent side={popSide} avoidCollisions={!asWindow}>
+                          <TooltipContent side="top">
                             {isPaused ? t('resumeRecording') : t('pauseRecording')}
                           </TooltipContent>
                         </Tooltip>
@@ -3046,9 +1996,7 @@ export const FloatingToolbar = () => {
                         <IconPlayerStopFilled size={14} />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side={popSide} avoidCollisions={!asWindow}>
-                      {t('stopRecording')}
-                    </TooltipContent>
+                    <TooltipContent side="top">{t('stopRecording')}</TooltipContent>
                   </Tooltip>
                 </motion.div>
               )}

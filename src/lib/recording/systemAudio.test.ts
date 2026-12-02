@@ -10,26 +10,15 @@ describe('getSystemAudioNoticeKey', () => {
     expect(getSystemAudioNoticeKey(null)).toBeNull();
   });
 
-  it('maps every unsupported reason to a toolbar message', () => {
-    const reasons = ['macos-too-old', 'linux-not-supported', 'platform-not-supported'] as const;
-    const keys = reasons.map((reason) => getSystemAudioNoticeKey({ supported: false, reason }));
-
-    expect(new Set(keys).size).toBe(reasons.length);
-    for (const key of keys) {
-      expect(key).not.toBeNull();
-      expect(i18n.exists(`toolbar:${key}`)).toBe(true);
-    }
+  it('says when it is not', () => {
+    const key = getSystemAudioNoticeKey({ supported: false });
+    expect(i18n.exists(`toolbar:${key}`)).toBe(true);
   });
 });
 
 describe('recording reliability messages', () => {
   const LOCALES = ['de', 'en', 'es', 'fr', 'ja', 'ko', 'pt'];
-  const KEYS = [
-    'systemAudioUnsupported_macosTooOld',
-    'systemAudioUnsupported_linux',
-    'systemAudioUnsupported_platform',
-    'recordingDisplayRemoved',
-  ];
+  const KEYS = ['systemAudioUnsupported', 'recordingDisplayRemoved'];
 
   it.each(LOCALES)('are translated in %s', (locale) => {
     const file = path.resolve(__dirname, `../../locales/${locale}/toolbar.json`);

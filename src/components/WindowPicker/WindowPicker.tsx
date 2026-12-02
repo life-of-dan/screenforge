@@ -21,7 +21,7 @@ export const WindowPicker = () => {
     let live = true;
     const refresh = () =>
       picker
-        ?.windows()
+        .windows()
         .then((found) => live && setWindows(found))
         .catch(() => undefined);
     void refresh();
@@ -36,7 +36,7 @@ export const WindowPicker = () => {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        picker?.cancel();
+        picker.cancel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -54,9 +54,9 @@ export const WindowPicker = () => {
       onClick={(event) => {
         const picked = windowAt(windows, { x: event.clientX, y: event.clientY });
         if (picked) {
-          void picker?.confirm(picked.address);
+          void picker.confirm(picked.address);
         } else {
-          picker?.cancel();
+          picker.cancel();
         }
       }}
     >

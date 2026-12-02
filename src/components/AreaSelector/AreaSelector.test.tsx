@@ -5,7 +5,6 @@ import { AreaSelector } from './AreaSelector';
 const screenforge = {
   confirmAreaSelection: vi.fn().mockResolvedValue(undefined),
   cancelAreaSelection: vi.fn(),
-  getAreaSelectorStill: vi.fn().mockResolvedValue(null),
 };
 
 beforeEach(() => {
@@ -72,48 +71,5 @@ describe('AreaSelector', () => {
     render(<AreaSelector purpose="screenshot" />);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screenforge.cancelAreaSelection).toHaveBeenCalledOnce();
-  });
-
-  it('on Wayland, draws on a still of the picked screen and answers in its pixels', async () => {
-    screenforge.getAreaSelectorStill.mockResolvedValueOnce({
-      dataUrl: 'data:image/png;base64,AA==',
-      width: 2560,
-      height: 1440,
-    });
-    const { container } = render(<AreaSelector purpose="screenshot-still" />);
-    await waitFor(() => expect(container.querySelector('img')).toBeInTheDocument());
-
-    // Nothing drawn: Enter takes the whole still, not the window it is shown in.
-    fireEvent.keyDown(window, { key: 'Enter' });
-    expect(screenforge.confirmAreaSelection).toHaveBeenCalledWith({
-      x: 0,
-      y: 0,
-      width: 2560,
-      height: 1440,
-    });
-  });
-
-  it('on Wayland, records an area drawn on a still of the picked screen, in its pixels', async () => {
-    screenforge.getAreaSelectorStill.mockResolvedValueOnce({
-      dataUrl: 'data:image/png;base64,AA==',
-      width: window.innerWidth * 2,
-      height: window.innerHeight * 2,
-    });
-    const { container } = render(<AreaSelector purpose="record-still" />);
-    await waitFor(() => expect(container.querySelector('img')).toBeInTheDocument());
-    expect(screen.getByText(/select a recording area/i)).toBeInTheDocument();
-
-    const surface = container.firstChild as HTMLElement;
-    fireEvent.mouseDown(surface, { button: 0, clientX: 100, clientY: 100 });
-    fireEvent.mouseMove(surface, { clientX: 300, clientY: 200 });
-    fireEvent.mouseUp(surface, { clientX: 300, clientY: 200 });
-    fireEvent.click(screen.getByRole('button', { name: 'Start Recording' }));
-
-    expect(screenforge.confirmAreaSelection).toHaveBeenCalledWith({
-      x: 200,
-      y: 200,
-      width: 400,
-      height: 200,
-    });
   });
 });

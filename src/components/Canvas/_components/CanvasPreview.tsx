@@ -145,11 +145,11 @@ export const CanvasPreview = ({ videoRef, canvasRef }: Props) => {
     const pngPromise = (async () => {
       const state = useStore.getState();
       const project = createNativeExportProject(state, state.captions.captionsEnabled);
-      if (!window.screenforge.renderFrame || !project) {
+      if (!project) {
         // toBlob snapshots the canvas now and encodes without blocking the UI.
         return canvasToPng(canvas);
       }
-      // The preview may be of a smaller copy, so the Rust app draws the recording itself.
+      // The preview may be of a smaller copy, so the app draws the recording itself.
       const frame = await window.screenforge.renderFrame(project, state.currentTime);
       ({ width, height } = frame);
       return frame.png;

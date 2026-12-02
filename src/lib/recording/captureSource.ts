@@ -1,16 +1,6 @@
 import type { RecordingCaptureSource, RecordingResult } from '../../types/index';
 import type { KnownBrowser, PageVisit } from '../window-bar';
 
-/** getDisplayMedia's displaySurface for a portal capture, when the platform reports it. */
-export function displaySurfaceOf(
-  track: MediaStreamTrack | undefined,
-): RecordingCaptureSource['displaySurface'] | undefined {
-  const surface = (track?.getSettings() as { displaySurface?: string } | undefined)?.displaySurface;
-  return surface === 'browser' || surface === 'window' || surface === 'monitor'
-    ? surface
-    : undefined;
-}
-
 /** Browsers by the names their windows report, most specific first. */
 const BROWSER_NAMES: [RegExp, KnownBrowser][] = [
   [/\bedge\b/i, 'edge'],
