@@ -4,9 +4,9 @@ Screenforge has moved from Electron to Rust, with its picture work on the GPU, a
 Linux with Hyprland. This file records where that stands, what was decided and why, and what is left.
 Branch: `rust-core`. Last updated 2026-12-02.
 
-**Two apps.** The Rust one (`bun run start:app`) does everything on Linux with Hyprland. The Electron
-one (`bun run start`) is still here for macOS, Windows and other Linux desktops. They share their
-pages, their projects and their settings.
+**One app.** The Electron app was removed on 2026-12-02; `39f2005` is the last commit that has it. With it
+went macOS, Windows and other Linux desktops, their installers and updates, and sharing, which was
+switched off in builds. `main` still has all of them. Projects and settings carry over.
 
 ## Goals
 
@@ -14,7 +14,7 @@ pages, their projects and their settings.
 |---|---|
 | bun instead of pnpm and npm | **Done** |
 | Remove telemetry | **Done** |
-| Rust instead of Electron | **Done** on Linux with Hyprland. Electron's code is still there; see "Next" |
+| Rust instead of Electron | **Done**, for Linux with Hyprland |
 | GPU processing | **Done** but for the preview: capture, color conversion, encoding, decoding, rendering, captions, preview copies |
 | Built-in MCP server for Claude | **Done**: reads, edits live in the open editor, undoes, captions, looks at frames, exports |
 | Hyprland: pointer, screen and window selection | **Done**: layer-shell toolbar and pickers, pointer at 120 Hz, clicks and keys, global shortcuts |
@@ -31,22 +31,20 @@ pages, their projects and their settings.
 | `capture` | Records screens, windows, areas, sound, camera, clicks and keys; stills; global shortcuts | 31 |
 | `render` | Draws frames and exports video. No window, no display connection | 71 + 8 real exports |
 | `captions` | Speech to words on the GPU, in a process of its own | 17 |
-| `app` | The Tauri app: the pages in a webview, and all they ask for | 37 + 72 checks of the running app |
+| `app` | The Tauri app: the pages in a webview, and all they ask for | 36 + 72 checks of the running app |
 | `mcp` | `screenforge-mcp`: eleven tools over stdio, on the official SDK | 11 |
 
 ### The app
 
-The pages are the Electron app's, unchanged. What they call, `window.screenforge`, is built from the
-same `bridge.ts` modules; only the IPC under them differs. A test reads `electron/channels.ts` and
-fails when a channel the pages call is neither answered nor listed as missing.
+The pages are the Electron app's, without what only it could reach. A test reads
+`crates/app/bridge/channels.ts` and fails when a page asks something that has no answer.
 
-**In it:** everything the Electron app does on Linux: recording and all on the way to it, the library,
-settings, presets, preview, timeline, undo, import, joining recordings, music, captions, export,
-screenshots, the first start's window, what's new, the log, the tray. One instance, native dialogs and
-notices.
+**In it:** all the Electron app did on Linux: recording and all on the way to it, the library, settings,
+presets, preview, timeline, undo, import, joining recordings, music, captions, export, screenshots, the
+first start's window, what's new, the log, the tray. One instance, native dialogs and notices.
 
-**Not in it**, each refused by name: sharing and the Director account, which are behind a flag that is
-off in builds; installing FFmpeg and updating itself, which the package manager does.
+**Not in it:** sharing and the Director account, and installing FFmpeg and updating itself, which the
+package manager does.
 
 **Checked** with `bun run test:app`: the real program in WebKitGTK on virtual displays that cannot
 reach the session, clicked and read through WebKit's inspector. It fails on any error in a page. Three
@@ -189,8 +187,8 @@ and frame count were equal in every case.
 | Motion: tilts, slides, fades, a push, an orbit | 43.7 dB | 39.6 |
 
 The zoom and cursor score is the plain one's, so movement adds no difference; what remains is two
-encoders on saturated test bars. Electron ran with software GL in a virtual display. Captions were compared by eye with
-the editor's preview: same font, size, place and colors.
+encoders on saturated test bars. Electron ran with software GL in a virtual display. Captions were
+compared by eye with the editor's preview: same font, size, place and colors.
 
 The newer effects, on 2026-12-02, with a recording whose colors are easier on encoders. 39.7 dB is
 therefore what two exports of the same picture score:
@@ -324,12 +322,9 @@ devices and the camera; what takes long to start is started before the first pic
 ## Next
 
 1. **Try the toolbar, pickers, tray and shortcuts on the real session**, by hand. They passed on a
-   Hyprland in a sandbox, where no shell and no plugins run. Install package 0.10.1-3 first: the one
-   before cannot record or export with FFmpeg 9.1.
-2. **Remove Electron**, if it is to go. With it go macOS, Windows, X11 and other Wayland desktops, the
-   installers and updates for them, and sharing, which is upstream's service. Nothing in Rust has been
-   tried there, and recording there would be new work.
-3. **Preview drawn by `render`**, should copies not be enough.
+   Hyprland in a sandbox, where no shell and no plugins run. Install package 0.10.1-4 first: -2
+   cannot record or export with FFmpeg 9.1.
+2. **Preview drawn by `render`**, should copies not be enough.
 
 ## Log
 
@@ -358,14 +353,18 @@ devices and the camera; what takes long to start is started before the first pic
 - FFmpeg 9.1 no longer takes `-thread_queue_size` for what it reads, which ended every recording and
   export. It is not used any more, and a test records with the FFmpeg that is installed.
 - The newer effects compared with Electron's exports, and fonts replaced as browsers replace them.
+- Electron removed: 41,000 lines, then 17,000 of what only its pages could reach.
 - The pages' font, Geist, is part of the app. They asked Google for it: Electron at each start, and
   the Rust app's security policy blocked it, so it was drawn with another.
 
 ## Found on the way
 
 Imported videos with sound could not be captioned, because only recordings with a microphone file
-were offered it. Now they can, in both apps.
+were offered it. Now they can.
 
 Splitting a sped-up clip repeated part of it, and dropped its cursor setting. Text was placed in the
 recording's time in the editor's preview, so it moved after a cut. Privacy masks drifted off what they
-hid during a cinematic zoom, in the preview and in Electron's exports. All fixed in both apps.
+hid during a cinematic zoom, in the preview and in Electron's exports. All fixed.
+
+Letting go of the click volume's slider failed, so its sample sound never played, and the microphone's
+buttons had no names for screen readers. Both fixed.

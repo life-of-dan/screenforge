@@ -87,29 +87,20 @@ typings/
 # Vite
 .vite/
 
-# Electron-Forge
+# Packages
 out/
 .packaging-cache/
 
 # makepkg, when run in packaging/arch instead of through bun run make:arch
-packaging/arch*/src/
-packaging/arch*/pkg/
+packaging/arch/src/
+packaging/arch/pkg/
 *.pkg.tar*
 
 .mcp.json
 .superpowers/
 
-# Windows native build outputs — generated locally or downloaded at build time
-build/windows/
-native/bin/win32-x64/
-native/bin/ffmpeg/win32-x64/
-
-# Linux FFmpeg — downloaded by scripts/download-ffmpeg-linux.sh (each binary
-# is over GitHub's 100 MB file limit)
-native/bin/ffmpeg/linux-x64/
-
-# Linux cursor helper — built by scripts/build-native-linux.sh
-native/bin/linux-*/
+# What the Electron app's scripts downloaded and built
+native/
 
 # Secrets — never commit real credentials (only .env.example is tracked)
 .env.*

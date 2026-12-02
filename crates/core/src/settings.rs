@@ -1,4 +1,4 @@
-//! The app's settings and style presets, in the files the Electron app uses.
+//! The app's settings and style presets, in the files the Electron app of before used.
 
 use std::fs;
 use std::path::{Path, PathBuf};

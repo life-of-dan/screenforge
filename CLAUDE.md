@@ -5,26 +5,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-bun run start              # Start in dev mode (Electron Forge + Vite HMR)
+bun run start              # Dev mode (Vite + cargo run)
+bun run build              # Everything, in target/release (the caption engine needs CMake, libclang,
+                           # Vulkan headers and glslc)
+bun run make:arch          # A pacman package
 bun run lint               # ESLint check
-bun run format             # Prettier write (src/**/*.{ts,tsx} and electron/**/*.ts)
+bun run lint:rust          # Clippy, warnings as errors
+bun run format             # Prettier write
 bun run format:check       # Check formatting without writing
 bun run test:unit          # Vitest unit tests
-bun run test:export        # Export-specific tests (vitest.export.config.ts)
-bun run test:all           # Both test suites
 bun run test:unit:watch    # Vitest watch mode
-bun run make               # Build distributable installers
-bun run package            # Package the app
 bun run test:rust          # Rust tests (cargo test --workspace)
-bun run lint:rust          # Clippy, warnings as errors
-bun run build:mcp          # The MCP server: target/release/screenforge-mcp
-bun run build:export       # Command line export: target/release/screenforge-export
-bun run start:app          # The Rust app in dev mode (Vite + cargo run)
-bun run build:app          # The Rust app: target/release/screenforge and screenforge-captions
-bun run test:app           # Drives the Rust app on virtual displays (needs bwrap, Xvfb, ImageMagick; to
+bun run test:app           # Drives the app on virtual displays (needs bwrap, Xvfb, ImageMagick; to
                            # record too: Hyprland, kwin_wayland, grim, ffplay)
-bun run make:arch          # A pacman package of the Rust app (--electron: of the Electron one)
-bun run build:captions     # The caption engine (needs CMake, libclang, Vulkan headers, glslc)
+bun run build:mcp          # Only the MCP server: target/release/screenforge-mcp
+bun run build:export       # Only command line export: target/release/screenforge-export
+bun run build:captions     # Only the caption engine
 ```
 
 Always run `bun run lint` and `bun run format` after writing TypeScript, and `cargo fmt --all` and
@@ -48,10 +44,9 @@ still visible: nothing is drawn on a hidden one, which looks like a hang.
 
 ## Architecture
 
-Screenforge has moved from Electron to Rust on Linux. `refactor.md` has the plan, the measurements
-behind it and what is left. There are still **two apps**: `crates/app` (Tauri; records on Hyprland)
-and `electron/` (macOS, Windows, other Linux desktops). They show the same pages (`src/`) and share
-projects and settings, so a change to either must keep both working.
+A Rust app (Tauri) for Linux with Hyprland, whose windows are web pages. `src/` is the pages: a React
+editor. `crates/` is the rest. There was an Electron app until `39f2005`; `refactor.md` has why it
+went, the measurements and what is left.
 
 ### Rust crates (`crates/`)
 
@@ -103,41 +98,17 @@ In the app:
   monitor, with an input region where they can be clicked. Their namespace is `screenforge`.
 - Edits from outside come through `live.rs` and are made in the editor (`src/lib/live-edits.ts`) when
   the project is open there. Writing an open project's file yourself loses to its next save.
-- `src/` sees what only this app has as optional parts of `window.screenforge` (`liveEdits`,
-  `nativeDevices`, `previewCopies`, `renderFrame`, `renderProject`, ...). Check for them; never ask
-  which app it is.
-- `window.screenforge` is `electron/bridge.ts` over `crates/app/bridge/ipc.ts`; `crates/app/bridge/main.ts`
-  adds what only this app has. A channel goes in `router.rs`: in `ROUTES` with its handler, or in
-  `NOT_YET`, which a test holds against `electron/channels.ts`. Handlers run on threads of their own
-  and may block.
+- What the pages ask is `window.screenforge`: `crates/app/bridge/modules/` by feature, and `main.ts` for
+  what needs more than a call. A name goes in `bridge/channels.ts` and, with its handler, in `ROUTES`
+  in `router.rs`; a test holds that every one is answered. Handlers run on threads of their own and
+  may block.
 - Pages cannot play files from a scheme of the app's own in WebKitGTK. Always build file addresses
-  with `createScreenforgeFileUrl`, which uses the media server here and `screenforge://` in Electron.
+  with `createScreenforgeFileUrl`, which uses the app's media server.
 - Never mute a video that plays off-screen: WebKitGTK stops it. Use `silence` from `src/lib/silence.ts`.
 - The pages have a content security policy (`tauri.conf.json`): no `eval`, no inline scripts, nothing
   from other hosts. Fonts are in `src/assets/fonts/`, which `render` writes with too.
 - Motion exists twice, in `src/lib/animation/` and `crates/render/src/moves.rs`. Both are tested
   against `test/fixtures/render/moves.json`; see `moves.golden.test.ts` for changing it.
-
-### Electron app
-
-Screen recording with automatic zoom/cursor tracking. Video processing runs through a bundled FFmpeg.
-
-### Process Split
-
-**Main process** (`electron/`): Screen capture, FFmpeg orchestration, file I/O, IPC handling.
-
-**Renderer** (`src/`): React 19 UI, Zustand state, canvas preview, timeline editor.
-
-**Bridge**: `electron/bridge.ts` composes the `window.screenforge` API; `electron/preload.ts` exposes it via context bridge. `sandbox: false` is intentional — required for `uiohook-napi` and the native macOS capture binary. All IPC channel names are centralized in `electron/channels.ts`.
-
-### Module Pattern (Main Process)
-
-Each feature under `electron/modules/` follows the same three-file pattern:
-- `channel.ts` — registers IPC handlers via `handleChannel`, `handleChannelWithSender`, `listenChannel`
-- `service.ts` — business logic only, no IPC knowledge
-- `bridge.ts` — preload-side API using `createInvokeBridge`, `createSendBridge`, `createSubscription`
-
-These are composed into `window.screenforge` in `electron/bridge.ts`, which `electron/preload.ts` exposes via `contextBridge.exposeInMainWorld` and the Rust app's `crates/app/bridge` serves too. Always add new channels to `electron/channels.ts` rather than hardcoding strings.
 
 ### State Management
 
@@ -161,19 +132,16 @@ When switching or deleting projects, always call `flushPendingSave()` first and 
 
 ### Data Flow
 
-1. **Record**: Main process captures screen + mouse events → IPC → renderer loads into store via `loadRecordingSession()`
-2. **Edit**: Zustand mutations → React re-renders canvas/timeline preview
-3. **Save**: Store state → `ProjectPersistenceProvider` → `library:save` IPC → disk
-4. **Export**: `export:start` IPC → Main spawns hidden `BrowserWindow` (export worker at `#export-worker` hash) → hidden window runs Pixi render pipeline frame-by-frame → encoded chunks sent back → FFmpeg muxes video + audio → file written to disk
+1. **Record**: `crates/capture` records picture, sound, pointer, clicks and keys → `recording:load` → the store's `loadRecordingSession()`
+2. **Edit**: Zustand mutations → React re-renders the Pixi preview and the timeline
+3. **Save**: Store state → `ProjectPersistenceProvider` → `library:save` → disk
+4. **Export**: `useVideoExport` hands the project to `export:render` → `crates/render` draws it on the GPU, frame by frame → FFmpeg encodes it
 
 ### Effects Architecture
 
-Two rendering pipelines exist in parallel — choose the right one:
+Each effect exists twice: for the preview in `src/lib/effects/*/pixi.ts`, and for exports in `crates/render`. A change to one needs the other. Where they differ on purpose is in `refactor.md`.
 
-- **Canvas 2D** (`src/lib/effects/*/render.ts`) — live preview only, runs in the renderer via `usePixiRenderer`
-- **Pixi.js** (`src/lib/effects/*/pixi.ts`) — frame-accurate export rendering in the hidden worker window
-
-Effects are registered in order in `effectRegistry[]` (Canvas 2D) and `pixiEffectRegistry[]` (Pixi). Render order matters: zoom → frame → cursor → camera → keyboard. Zoom wraps everything; cursor is not affected by zoom transforms.
+Effects are registered in order in `pixiEffectRegistry[]`. Render order matters: zoom → frame → cursor → camera → keyboard. Zoom wraps everything; cursor is not affected by zoom transforms.
 
 Each effect subdirectory (`cursor/`, `frame/`, `zoom/`, `camera/`, `keyboard/`) contains its own analysis, rendering, and sometimes audio logic. Keep these self-contained.
 
@@ -217,18 +185,12 @@ For nested rounded elements use `visual-concentric-radius`: inner radius = outer
 | `src/store/index.ts` | All editor state + undo/redo |
 | `src/store/types.ts` | AppStore interface, HistorySnapshot, EditableStorePatch |
 | `src/app.tsx` | App shell + global IPC event listeners |
-| `electron/main.ts` | Window creation, module registration |
-| `electron/channels.ts` | IPC channel name constants |
-| `electron/bridge.ts` | Composes window.screenforge, for both apps |
-| `electron/preload.ts` | contextBridge — exposes window.screenforge |
-| `crates/app/src/router.rs` | The Rust app's channels |
-| `crates/app/src/recording.rs` | Recording in the Rust app, over `crates/capture` |
+| `crates/app/bridge/channels.ts` | The names of what pages ask and hear |
+| `crates/app/bridge/main.ts` | Makes window.screenforge |
+| `crates/app/src/router.rs` | Their handlers |
+| `crates/app/src/recording.rs` | Recording, over `crates/capture` |
 | `crates/render/src/scene.rs` | What is in each frame of a video |
-| `electron/lib/ipc-main.ts` | handleChannel, listenChannel helpers |
-| `electron/lib/ipc-renderer.ts` | createInvokeBridge, createSendBridge, createSubscription |
 | `src/components/ProjectPersistenceProvider.tsx` | Save/autosave lifecycle |
 | `src/components/Canvas/Canvas.tsx` | Video preview + timeline editor |
 | `src/lib/effects/` | Cursor, frame, zoom, camera, keyboard rendering |
 | `src/lib/helpers/segments.ts` | Media segment manipulation helpers |
-| `electron/modules/recording/` | Screen capture, mouse tracking (uiohook-napi) |
-| `electron/modules/export/` | FFmpeg job orchestration, hidden export window |

@@ -1,4 +1,4 @@
-//! The app's windows. Each is the same page with another `#hash`, as in the Electron app.
+//! The app's windows. Each is the same page with another `#hash`.
 
 use anyhow::Result;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};

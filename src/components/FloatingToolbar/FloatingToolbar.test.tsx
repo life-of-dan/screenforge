@@ -259,12 +259,9 @@ describe('FloatingToolbar recording widget', () => {
       expect(screenforge.recordingFailed).not.toHaveBeenCalled();
     });
 
-    // The bridge may put words of its own before an error.
     it('shows a failed stop in plain words and reports it', async () => {
       const message = 'Nothing was captured. Try again.';
-      screenforge.stopRecording.mockRejectedValue(
-        new Error(`Error invoking remote method 'recording:stop': Error: ${message}`),
-      );
+      screenforge.stopRecording.mockRejectedValue(new Error(message));
       await clickRecordAndFinishCountdown();
       await waitForRecordingState();
 

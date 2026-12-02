@@ -1,7 +1,6 @@
 import type { CursorClickSound } from '../../../store';
-// Recorded mouse clicks. The renderer build embeds them as data URLs
-// (assetsInlineLimit in electron.vite.config.mts): the packaged app loads its
-// windows from file://, where fetch() can't read them. The dev server serves them by URL.
+// Recorded mouse clicks. The build embeds them as data URLs (assetsInlineLimit in vite.config.mts);
+// the dev server serves them by URL.
 // Sources and licenses: src/assets/sounds/clicks/README.md.
 import mousePressUrl from 'src/assets/sounds/clicks/mouse-press.wav';
 import mouseReleaseUrl from 'src/assets/sounds/clicks/mouse-release.wav';

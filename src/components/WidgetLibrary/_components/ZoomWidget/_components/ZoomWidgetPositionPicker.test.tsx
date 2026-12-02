@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ZoomPositionPicker } from './ZoomWidgetPositionPicker';
 
 const FULL = { x: 0, y: 0, width: 1, height: 1 };
@@ -28,10 +28,6 @@ function loadVideo(video: HTMLVideoElement, width: number, height: number) {
   Object.defineProperty(video, 'videoHeight', { configurable: true, value: height });
   fireEvent.loadedMetadata(video);
 }
-
-beforeEach(() => {
-  window.screenforge = { mediaBase: 'http://127.0.0.1:1/x/' } as typeof window.screenforge;
-});
 
 afterEach(cleanup);
 

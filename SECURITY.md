@@ -22,15 +22,13 @@ anonymous.
 
 ## Scope
 
-This covers the Screenforge desktop app — the Electron app itself, its
-IPC surface, FFmpeg invocation, project file parsing, and the
-auto-updater. Third-party dependencies should generally be reported
+This covers the Screenforge desktop app: what its pages may ask of it, how
+it runs FFmpeg, how it reads project files, the MCP server, and what it
+reads from input devices. Third-party dependencies should generally be reported
 upstream, but flag it here too if it's exploitable specifically through
 Screenforge.
 
 ## Leaked credentials
 
-No credentials belong in this repository. Signing keys
-and release-upload tokens live only in the upstream repository's GitHub
-Actions secrets. If you spot one in the code or history, report it
+No credentials belong in this repository. If you spot one in the code or history, report it
 privately as above so it can be revoked.

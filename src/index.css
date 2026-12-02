@@ -10,7 +10,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Electron window drag regions */
+/* What a window is dragged by: crates/app/bridge/drag.ts */
 .app-drag { -webkit-app-region: drag; }
 .app-no-drag { -webkit-app-region: no-drag; }
 

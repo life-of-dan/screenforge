@@ -24,13 +24,13 @@ export interface DesktopSource {
   appIcon: string | null;
   appName?: string;
   windowTitle?: string;
-  /** Screen sources: the id of the display it shows (Electron's `Display.id`), as a string. */
+  /** Screen sources: the id of the display it shows , as a string. */
   displayId?: string;
 }
 
 /** An attached display, as the OS describes it. */
 export interface DisplayInfo {
-  /** Electron's `Display.id`. */
+  /** The monitor's number. */
   id: number;
   /** The display's name from the OS (e.g. "DELL U2720Q"), when it gives one. */
   label: string | null;

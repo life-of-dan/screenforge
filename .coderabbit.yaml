@@ -14,14 +14,13 @@ reviews:
   path_filters:
     - '!bun.lock'
     - '!CHANGELOG.md'
-    - '!native/bin/**'
     - '!src/assets/**'
   path_instructions:
-    - path: 'electron/**'
+    - path: 'crates/app/**'
       instructions: >-
-        Main-process code. Flag IPC handlers that trust renderer input
-        (paths, URLs, shell arguments), any shell: true or string-built
-        command lines, and secrets or tokens in code or logs.
+        Handlers of what the pages ask. Flag those that trust a page's input
+        (paths, URLs, arguments of commands), command lines built from text,
+        and secrets or tokens in code or logs.
     - path: '.github/workflows/**'
       instructions: >-
         Actions must stay pinned to a full commit SHA. Flag

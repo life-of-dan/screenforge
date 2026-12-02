@@ -1,7 +1,6 @@
 /**
  * Parses the Changesets-generated CHANGELOG.md into release notes for the
- * "What's new" dialog. Kept free of Electron/React so the main process and
- * tests can use it too.
+ * "What's new" dialog.
  *
  * Expected shape:
  *   ## 0.8.0

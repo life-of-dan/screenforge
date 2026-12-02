@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 /// The data folder: `SCREENFORGE_DATA_DIR`, else `$XDG_CONFIG_HOME/Screenforge`.
 ///
-/// It is the folder the Electron app used, so projects carry over.
+/// It is the folder the Electron app of before used, so projects carry over.
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("SCREENFORGE_DATA_DIR").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);

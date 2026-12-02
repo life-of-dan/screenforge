@@ -11,6 +11,8 @@ global.ResizeObserver = class ResizeObserver {
 };
 
 if (typeof window !== 'undefined') {
+  // What every page has of the app; tests that ask it for more bring their own.
+  window.screenforge = { mediaBase: 'http://127.0.0.1:1/x/' } as typeof window.screenforge;
   window.scrollTo = () => {};
 
   // Node ≥22 defines a broken global localStorage (an empty object unless
